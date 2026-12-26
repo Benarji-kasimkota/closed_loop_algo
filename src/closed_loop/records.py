@@ -55,6 +55,7 @@ class Features:
     motion_intensity: float  # SD of acceleration magnitude, g
     rhythmic_motion: bool
     hr: float | None = None
+    safety_hr: float | None = None  # beat count and spectral rate, no beat-quality rules (safety only)
     ln_rmssd: float | None = None
     pnn50: float | None = None
     breathing_rate: float | None = None  # breaths per minute, PPG-derived, unvalidated

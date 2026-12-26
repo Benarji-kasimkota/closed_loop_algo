@@ -16,6 +16,8 @@ do.
 
 from __future__ import annotations
 
+import numpy as np
+
 from .actions import ActionLayer
 from .baseline import SIGNED_FEATURES, Baseline
 from .classifier import LabelStore
@@ -117,8 +119,9 @@ class ClosedLoop:
         if answer == "stressed":
             self._stressed_until = now + self.cfg.baseline.exclude_after_stressed_s
 
-    def answer_red_flags(self, any_yes: bool, now: float) -> list[Action]:
-        flags = self.safety.answer_red_flags(any_yes)
+    def answer_red_flags(self, answers: dict[str, bool], now: float) -> list[Action]:
+        """answers: {"chest_pain", "breathing_trouble", "fainting", "first_time"} -> bool."""
+        flags = self.safety.answer_red_flags(answers)
         return [Action(Command.PHONE_MESSAGE, {"message_id": fl.message_id, "urgent": fl.urgent, "rule": fl.rule}) for fl in flags]
 
     def user_start_breathing(self, now: float) -> Action:
@@ -147,7 +150,9 @@ class ClosedLoop:
         peaks = detect_peaks(x, s.ppg_fs, s)
         if len(peaks) < 30:
             return
-        model = WaveformModel(atom_len=int(round(s.waveform_atom_s * s.ppg_fs)), n_atoms=s.waveform_atoms)
+        ibi = float(np.median(np.diff(peaks)))  # samples per beat in this calm window
+        model = WaveformModel(atom_len=max(8, int(round(s.waveform_atom_frac_of_ibi * ibi))), n_atoms=s.waveform_atoms,
+                              window_pre_frac=s.waveform_window_pre_frac, window_post_frac=s.waveform_window_post_frac)
         try:
             self.template = model.fit(x, peaks)
         except ValueError:

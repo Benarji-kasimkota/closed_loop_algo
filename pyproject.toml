@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "closed-loop-algo"
-version = "0.1.0.dev0"
+version = "0.1.1.dev0"
 description = "Draft detection-and-action model for a stress and panic wrist wearable (research draft, not a medical device)"
 readme = "README.md"
 requires-python = ">=3.10"

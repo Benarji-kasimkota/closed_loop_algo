@@ -107,3 +107,37 @@ def test_raw_windows_flow_through_the_whole_pipeline():
     assert loop.template is not None  # beat-shape template learned from the first calm window
     run = loop.process(raw_window(200.0, hr=150, motion="run", seed=9))
     assert not run.scored
+
+
+def test_beat_template_follows_heart_rate():
+    """Team 2 Day 2: a fixed 0.75 s template overlaps the next beat above 80 bpm."""
+    from closed_loop import ClosedLoop
+    from closed_loop.dsp.filters import bandpass
+    from closed_loop.dsp.ppg_peaks import detect_peaks
+    from synthetic import raw_window
+
+    cfg = Config()
+    loop = ClosedLoop(cfg)
+    loop.process(raw_window(60.0, hr=60, seed=1))
+    tpl = loop.template
+    assert tpl is not None and tpl.window_post_frac == cfg.signal.waveform_window_post_frac
+    for hr in (60, 100, 140, 170):
+        w = raw_window(60.0, hr=hr, seed=2)
+        x = bandpass(w.ppg, cfg.signal.ppg_fs, *cfg.signal.ppg_band_hz)
+        corr = tpl.shape_correlation(x, detect_peaks(x, cfg.signal.ppg_fs, cfg.signal))
+        assert np.mean(corr >= cfg.quality.template_min_corr) >= 0.9, (hr, np.median(corr))
+
+
+def test_scaled_template_still_rejects_a_wrong_shape():
+    from closed_loop import ClosedLoop
+    from synthetic import raw_window
+
+    cfg = Config()
+    loop = ClosedLoop(cfg)
+    loop.process(raw_window(60.0, hr=60, seed=1))
+    tpl = loop.template
+    rng = np.random.default_rng(5)
+    x = bandpass(rng.normal(0, 1, 64 * 60), cfg.signal.ppg_fs, *cfg.signal.ppg_band_hz)
+    peaks = detect_peaks(x, cfg.signal.ppg_fs, cfg.signal)
+    corr = tpl.shape_correlation(x, peaks)
+    assert np.mean(corr >= cfg.quality.template_min_corr) < 0.5

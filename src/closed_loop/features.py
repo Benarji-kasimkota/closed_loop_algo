@@ -18,6 +18,7 @@ from .config import Config
 from .dsp import eda as eda_mod
 from .dsp import motion, quality, respiration
 from .dsp.filters import bandpass
+from .dsp.safety_rate import safety_rate
 from .dsp.ppg_peaks import detect_peaks, peak_times
 from .dsp.waveforms import WaveformModel
 from .records import Features, MotionClass, SensorWindow
@@ -42,6 +43,9 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
     x = bandpass(window.ppg, s.ppg_fs, *s.ppg_band_hz)
     peaks = detect_peaks(x, s.ppg_fs, s)
     f.n_beats = int(len(peaks))
+    # Safety heart rate (Team 1 and Team 3 Day 2 review): read before and apart from the
+    # beat-quality rules, so a fast irregular rhythm cannot hide itself from the ceiling.
+    f.safety_hr = safety_rate(x, peaks, s.ppg_fs, cfg.safety.safety_hr_min_beats)
     if len(peaks) >= 3:
         times = peak_times(x, peaks, s.ppg_fs)
         corr = template.shape_correlation(x, peaks) if (template is not None and template.fitted) else None

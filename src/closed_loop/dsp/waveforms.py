@@ -23,6 +23,16 @@ Known gaps left open on purpose (Team 3 section 7):
     amplitude and report correlation rather than demanding a fixed shape,
   * matching pursuit is heavy; learning belongs on the phone or overnight,
     and the watch runs only the cheap correlation in shape_correlation().
+
+Beat length (Day 2 review, Team 2 point 5, adopted by Team 3): a fixed 0.75 s
+template overlaps the next beat above 80 bpm. Atoms are now learned at a set
+share of the wearer's calm beat interval, and shape_correlation() compares
+only the part of the atom that fits inside each beat: from a quarter of that
+beat's own interval before its peak to half of it after. The window therefore
+shrinks as the heart speeds up and never reaches into the next or previous
+pulse. (Stretching the whole beat to the atom was tried first and was worse:
+the pulse upstroke keeps its timing as heart rate rises; mainly the tail
+shortens. Developer choice on synthetic pulses; Team 3 to review on real PPG.)
 """
 
 from __future__ import annotations
@@ -57,6 +67,8 @@ class Decomposition:
 class WaveformModel:
     atom_len: int
     n_atoms: int = 2
+    window_pre_frac: float | None = None  # compare from this share of the beat interval before the peak
+    window_post_frac: float | None = None  # ... to this share after it (None: whole atom, fixed length)
     atoms: np.ndarray = field(default=None)  # shape (n_atoms, atom_len), unit norm
 
     @property
@@ -140,15 +152,22 @@ class WaveformModel:
         L = self.atom_len
         out = []
         offsets = [int(np.argmax(a)) for a in self.atoms]
-        for p in peaks[1:]:
+        scaled = self.window_pre_frac is not None and self.window_post_frac is not None
+        for i in range(1, len(peaks)):
+            p = int(peaks[i])
+            ibi = int(peaks[i] - peaks[i - 1])  # this beat's own length
             best = -1.0
             for a, off in zip(self.atoms, offsets):
-                s0 = p - off
-                if s0 < 0 or s0 + L > len(x):
+                if scaled:
+                    pre = min(off, int(round(self.window_pre_frac * ibi)))
+                    post = min(L - off, int(round(self.window_post_frac * ibi)))
+                else:
+                    pre, post = off, L - off
+                if pre + post < 6 or p - pre < 0 or p + post > len(x):
                     continue
-                seg = x[s0 : s0 + L]
+                seg = x[p - pre : p + post]
                 if np.std(seg) == 0:
                     continue
-                best = max(best, float(np.corrcoef(seg, a)[0, 1]))
+                best = max(best, float(np.corrcoef(seg, a[off - pre : off + post])[0, 1]))
             out.append(best if best > -1.0 else 1.0)  # edge beats: no evidence against
         return np.asarray(out)

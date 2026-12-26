@@ -122,7 +122,7 @@ def features(t: float, p: Person, rng, *, hr_add: float = 0.0, ln_rmssd_add: flo
     hr = p.resting_hr + p.hr_per_g * intensity + hr_add + rng.normal(0, 2.0)
     return Features(
         t_end=t, motion=motion, motion_intensity=intensity, rhythmic_motion=motion == MotionClass.ACTIVE,
-        hr=hr, ln_rmssd=p.ln_rmssd + ln_rmssd_add + rng.normal(0, 0.12) if motion != MotionClass.ACTIVE else None,
+        hr=hr, safety_hr=hr, ln_rmssd=p.ln_rmssd + ln_rmssd_add + rng.normal(0, 0.12) if motion != MotionClass.ACTIVE else None,
         pnn50=20.0, breathing_rate=p.breathing + breath_add + rng.normal(0, 0.8) if motion == MotionClass.STILL else None,
         eda_tonic=p.eda + eda_add + rng.normal(0, 0.15), eda_scr_per_min=2.0, skin_temp_c=p.skin_temp + temp_add + rng.normal(0, 0.2),
         sweat_active=sweat_active, n_beats=int(hr), accepted_frac=0.95 if hr_ok else 0.3, irregular_frac=irregular_frac,

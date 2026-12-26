@@ -12,8 +12,12 @@ test reliably separates panic from heart attack, PE, arrhythmia or stroke
 
 Rules. EVERY NUMBER IS A PLACEHOLDER marked needs-review in config.py:
   1. Hard ceiling: resting HR >= 150 bpm while still -> get medical help.
-  2. Red flags first: on entering HIGH, ask once about chest pain, fainting,
-     trouble breathing, or a first-ever episode. Yes -> get medical help.
+     It reads its own heart rate (dsp/safety_rate.py), never the
+     quality-filtered one, so an irregular rhythm cannot silence it.
+  2. Red flags first: on entering HIGH, ask about chest pain, trouble
+     breathing and fainting, one question at a time, then separately whether
+     this is a first-ever episode (Team 1 Day 2). Any symptom yes -> get
+     medical help. First episode alone -> config.first_episode_alone.
      Known heart disease (recorded at setup) -> always the help message at HIGH.
      The question itself asks about a first-ever episode, because the device
      cannot know the wearer's history before it was worn.
@@ -66,7 +70,10 @@ class SafetyLayer:
         now = f.t_end
         st.windows.append(f)
 
-        if f.motion == MotionClass.STILL and f.hr_ok and f.hr is not None and f.hr >= c.hr_ceiling_still_bpm:
+        # Rule 1 reads the safety heart rate, which no beat-quality rule can switch off
+        # (Day 2 review). The quality-filtered rate is used only if no safety rate exists.
+        rate = f.safety_hr if f.safety_hr is not None else (f.hr if f.hr_ok else None)
+        if f.motion == MotionClass.STILL and rate is not None and rate >= c.hr_ceiling_still_bpm:
             if now - st.last_ceiling_flag >= self.signal.window_s:
                 out.append(SafetyFlag("hr_ceiling", "hr_ceiling", urgent=True))
                 st.last_ceiling_flag = now
@@ -92,7 +99,7 @@ class SafetyLayer:
             st.not_settling_sent = False
             if self.profile.known_heart_disease:
                 out.append(SafetyFlag("known_heart_disease", "known_heart_condition", urgent=True))
-            out.append(SafetyFlag("red_flag_question", "red_flag_question", urgent=False))
+            out.append(SafetyFlag("red_flag_question", "red_flag_chest_pain", urgent=False))
             st.red_flag_asked = True
         if level == Level.HIGH and st.pacer_started is not None and not st.not_settling_sent:
             if now - st.pacer_started >= c.not_settling_s:
@@ -107,10 +114,24 @@ class SafetyLayer:
         if self.state.pacer_started is None:
             self.state.pacer_started = now
 
-    def answer_red_flags(self, any_yes: bool) -> list[SafetyFlag]:
-        """any_yes covers chest pain, trouble breathing, fainting, or a first-ever episode."""
-        if any_yes:
-            return [SafetyFlag("red_flag_yes", "get_help_now", urgent=True)]
+    SYMPTOMS = ("chest_pain", "breathing_trouble", "fainting")
+
+    def answer_red_flags(self, answers: dict[str, bool]) -> list[SafetyFlag]:
+        """Answers to the separate questions in messages.RED_FLAG_QUESTIONS.
+
+        Any symptom yes -> get medical help now. A first-ever episode with no
+        symptom -> config.first_episode_alone (clinician to decide; default is
+        still the emergency message). Unknown keys are refused so that a joined
+        question cannot slip back in.
+        """
+        unknown = set(answers) - set(self.SYMPTOMS) - {"first_time"}
+        if unknown:
+            raise ValueError(f"unknown red-flag answers: {sorted(unknown)}")
+        if any(answers.get(k) for k in self.SYMPTOMS):
+            return [SafetyFlag("red_flag_symptom", "get_help_now", urgent=True)]
+        if answers.get("first_time"):
+            msg = self.cfg.first_episode_alone
+            return [SafetyFlag("red_flag_first_time", msg, urgent=msg == "get_help_now")]
         return []
 
     # rule 5: once a week

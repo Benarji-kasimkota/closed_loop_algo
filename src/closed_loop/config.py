@@ -38,7 +38,9 @@ class SignalConfig:
     rhythmic_min_autocorr: float = 0.5
     eda_scr_min_us: float = 0.02
     waveform_atoms: int = 2
-    waveform_atom_s: float = 0.75
+    waveform_atom_frac_of_ibi: float = 0.8
+    waveform_window_pre_frac: float = 0.25
+    waveform_window_post_frac: float = 0.5
     sweat_active_nl_min_cm2: float = 20.0
 
 
@@ -95,6 +97,8 @@ class DetectorConfig:
 @dataclass(frozen=True)
 class SafetyConfig:
     hr_ceiling_still_bpm: float = 150.0
+    safety_hr_min_beats: int = 10
+    first_episode_alone: str = "get_help_now"  # or "first_episode_check"
     not_settling_s: float = 600.0
     irregular_window_s: float = 120.0
     irregular_beat_frac: float = 0.10
@@ -143,7 +147,9 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "signal.eda_scr_min_us": ("developer", "Common SCR amplitude cut-off range 0.01-0.05 uS; wrist responses are smaller (Tronstad 2022, via Team 3)"),
     "signal.waveform_atoms": ("team-default", "Team 3 section 7: learn 1 to 3 pulse atoms per person (Brockmeier and Principe 2016 used 3-4 per scale on EEG)"),
     "signal.sweat_active_nl_min_cm2": ("published", "Nyein et al. 2021: resting sweat about 1-20 nL/min/cm2 at most sites (Team 2)"),
-    "signal.waveform_atom_s": ("developer", "About one PPG pulse; Team 3 section 7"),
+    "signal.waveform_window_pre_frac": ("needs-review", "Developer choice: beat-shape check starts this share of the beat interval before the peak, so it never reaches the previous pulse (Team 2/3 Day 2 overlap point); tuned on synthetic pulses only"),
+    "signal.waveform_window_post_frac": ("needs-review", "Developer choice: beat-shape check ends this share of the beat interval after the peak, before the next pulse; tuned on synthetic pulses only"),
+    "signal.waveform_atom_frac_of_ibi": ("needs-review", "Team 2 Day 2: a fixed 0.75 s template overlaps the next beat above 80 bpm; Team 3 now scales the template to the wearer's beat length. Share of the beat interval is a developer guess for Team 3"),
     # quality
     "quality.ibi_min_ms": ("team-default", T3 + " 6.1 beat quality"),
     "quality.ibi_max_ms": ("team-default", T3 + " 6.1 beat quality"),
@@ -187,6 +193,8 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "detector.labels_before_personal_model": ("team-default", T3 + " 6.4 (about 20 labelled episodes)"),
     # safety: every number here must be reviewed by Team 1 and a clinician
     "safety.hr_ceiling_still_bpm": ("needs-review", T3 + " 6.7 'hard ceiling', Team 3's own assumption"),
+    "safety.safety_hr_min_beats": ("needs-review", "Developer guess: fewest detected pulses in a 60 s window before the safety heart rate is read; below it the sensor is likely off the skin"),
+    "safety.first_episode_alone": ("needs-review", "Team 1 Day 2: whether a first-ever episode with no other red flag needs emergency care or a prompt medical check is a clinician's call; kept at emergency until then"),
     "safety.not_settling_s": ("needs-review", T3 + " 6.7, from usual panic time course (Tunnell 2024; Team 1: peak ~10 min)"),
     "safety.irregular_window_s": ("needs-review", T3 + " 6.7, Team 3's own assumption"),
     "safety.irregular_beat_frac": ("needs-review", T3 + " 6.7, Team 3's own assumption; wrist PPG is not a validated rhythm test"),

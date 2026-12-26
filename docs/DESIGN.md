@@ -10,7 +10,7 @@ The wearer wears a wrist device with a pulse sensor (PPG), an accelerometer, a s
 |---|---|---|
 | 0 Normal | Nothing unusual for this person at this time of day | Nothing |
 | 1 Rising | Arousal is climbing above their own calm baseline | One gentle tap and an offer to breathe on the phone (or silent logging, if the researchers choose that) |
-| 2 High | A fast, sustained heart-rate surge at rest that movement does not explain, with one more body signal agreeing | The haptic breathing pacer starts at once, and the phone asks the red-flag safety question |
+| 2 High | A fast, sustained heart-rate surge at rest that movement does not explain, with one more body signal agreeing | The haptic breathing pacer starts at once, and the phone asks the red-flag safety questions, one at a time |
 
 Next to the detector, a separate safety layer runs on every window. It never says "panic", it can always override the detector's message, and it keeps running while the baseline is still being learned.
 
@@ -84,8 +84,8 @@ All of this is T3 6.7, written as T3's own guesses for T1 and a clinician to rev
 | Rule | What happens |
 |---|---|
 | The model never says "panic" to the wearer | Message tests fail on words like panic, just, harmless or deep breath |
-| HR at least 150 bpm on a still wrist | Urgent message to check how they feel and get help if unwell. Runs even before the baseline exists |
-| At Level 2 | The phone asks the red-flag question (chest pain or pressure, trouble breathing, feeling faint, or a first episode like this). Whether to add more red flags, such as weakness on one side, is a question for Team 1 and a clinician. Any yes gives the get-help message. Wearers who report known heart disease always get the help message at Level 2 |
+| HR at least 150 bpm on a still wrist | Urgent get-help message. Runs even before the baseline exists. It reads its own safety heart rate (pulse count and spectral rate, whichever is higher), which no beat-quality rule can switch off, so a fast irregular rhythm cannot hide from it (Day 2 review) |
+| At Level 2 | The phone asks separate questions, one at a time: chest pain or pressure, trouble breathing, feeling faint, then whether this is a first episode (Day 2 review). Any symptom yes gives the get-help message. A first episode with no symptom follows `safety.first_episode_alone`, kept at the emergency message until a clinician decides. Whether to add more red flags, such as weakness on one side, is a question for Team 1 and a clinician. Wearers who report known heart disease always get the help message at Level 2 |
 | Not settling 10 minutes after the pacer starts | Suggest getting help |
 | More than 10% irregular beats over 2 minutes on a still wrist | Suggest a doctor's check. Wrist PPG is not a rhythm test, and the message says so |
 | Four weeks of high flagged time | Gentle suggestion to talk to someone |
@@ -108,13 +108,28 @@ This follows the paper on panic mimicking emergencies in the PI's library (Fiera
 
 After at least 20 of the wearer's own answers ("stressed", "fine", "exercising"), a small personal model (tree models are the plan) could replace the hand-set Level 1 score. The stub stores labels and refuses to fit until the researchers set the label count and the validation plan.
 
-## 4. What is not in this draft
+## 4. Changes after the Day 2 cross-team review (Dec 25)
+
+Teams 1 and 3 read this draft's code (read-only) and asked for four fixes. All four are in v0.1.1:
+
+| Problem they found | Fix | Tests |
+|---|---|---|
+| The beat-quality filter can switch off the 150 bpm ceiling, because a fast irregular rhythm fails the neighbour rule on many beats and the ceiling needed a quality-passed heart rate (Team 1) | `features.safety_hr` from `dsp/safety_rate.py`: the higher of the pulse-count rate and the spectral rate, with no beat-quality rules. The ceiling reads it | `test_fast_irregular_rhythm_on_raw_signal_still_reaches_the_ceiling`, `test_ceiling_does_not_depend_on_beat_quality`, `test_normal_resting_rhythm_does_not_trip_the_ceiling` |
+| The pacer's opening message led with heart rate, the kind of feedback that raised anxiety in panic disorder (Team 1, Ehlers 1988) | Team 1's wording: "Let's breathe slowly together. Follow the gentle pulses on your wrist." Heart-rate wording stays in safety messages | `test_pacer_opening_leads_with_breathing_not_heart_rate` |
+| The red-flag message joined four questions into one yes (Team 1) | Separate questions, asked one at a time, symptoms first; first episode alone is a clinician-set option | `test_red_flag_questions_are_asked_one_at_a_time`, `test_any_symptom_yes_means_get_help_now`, `test_first_episode_alone_follows_the_clinician_setting`, `test_a_joined_red_flag_answer_is_refused` |
+| A fixed 0.75 s beat template overlaps the next beat above 80 bpm (Team 2, adopted by Team 3) | Atoms learned at 0.8 of the wearer's calm beat interval; each beat is compared only from a quarter of its own interval before the peak to half after, so the window shrinks with heart rate | `test_beat_template_follows_heart_rate` (60 to 170 bpm), `test_scaled_template_still_rejects_a_wrong_shape` |
+
+On synthetic pulses the old fixed template passed 6% of beats at 120 bpm; the new window passes all of them at 60 to 170 bpm. Stretching the whole beat to the template was tried first and did worse.
+
+Still to do from Team 3's updated protocol (next round, not in this change): the 120 bpm for 10 minutes line and the sudden-jump rule beside the 150 bpm ceiling; a firmer medical-help step at about 30 minutes; irregular beats judged over repeated windows and paused while the pacer runs; heart-rate-only scoring for about 90 minutes after exercise; step-down pacer and silent Level 1 by default for people with a panic disorder history; logging a sudden fall in accepted beats; telling trembling from walking; dropping readings while the vibration motor runs; accelerometer at 25 Hz or more.
+
+## 5. What is not in this draft
 
 - No real data, no dataset loaders. All tests use synthetic signals or synthetic feature streams.
 - No trained weights, no tuned thresholds.
 - No firmware, phone app or radio code. Actions are returned as commands for an app to carry out.
 - No claim of accuracy. The test plan with sample sizes belongs to the researchers' Day 3 discussion (`docs/TESTING.md`).
 
-## 5. Open questions
+## 6. Open questions
 
 See `docs/OPEN_QUESTIONS.md`.

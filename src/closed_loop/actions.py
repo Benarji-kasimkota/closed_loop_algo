@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .config import ActionConfig
-from .messages import CHECK_IN_OPTIONS
+from .messages import CHECK_IN_OPTIONS, RED_FLAG_QUESTIONS
 from .records import Action, Command, Level, SafetyFlag
 
 
@@ -78,8 +78,15 @@ class ActionLayer:
                 out.append(Action(Command.PHONE_MESSAGE, {"message_id": "post_episode", "minutes": round(minutes), "urgent": False}))
 
         for flag in safety:
-            cmd = Command.PHONE_RED_FLAG_QUESTION if flag.rule == "red_flag_question" else Command.PHONE_MESSAGE
-            out.append(Action(cmd, {"message_id": flag.message_id, "urgent": flag.urgent, "rule": flag.rule}))
+            if flag.rule == "red_flag_question":
+                # One question per screen, symptoms first (Team 1 Day 2 review).
+                out.append(Action(Command.PHONE_RED_FLAG_QUESTION, {
+                    "message_id": flag.message_id, "urgent": flag.urgent, "rule": flag.rule,
+                    "questions": [{"key": k, "message_id": m} for k, m in RED_FLAG_QUESTIONS],
+                    "one_at_a_time": True,
+                }))
+            else:
+                out.append(Action(Command.PHONE_MESSAGE, {"message_id": flag.message_id, "urgent": flag.urgent, "rule": flag.rule}))
         return out
 
     def tick(self, level: Level, now: float) -> list[Action]:

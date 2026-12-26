@@ -24,7 +24,9 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `rhythmic_min_autocorr` | `0.5` | developer | Developer guess; tune on PPG-DaLiA |
 | `eda_scr_min_us` | `0.02` | developer | Common SCR amplitude cut-off range 0.01-0.05 uS; wrist responses are smaller (Tronstad 2022, via Team 3) |
 | `waveform_atoms` | `2` | team-default | Team 3 section 7: learn 1 to 3 pulse atoms per person (Brockmeier and Principe 2016 used 3-4 per scale on EEG) |
-| `waveform_atom_s` | `0.75` | developer | About one PPG pulse; Team 3 section 7 |
+| `waveform_atom_frac_of_ibi` | `0.8` | **needs-review** | Team 2 Day 2: a fixed 0.75 s template overlaps the next beat above 80 bpm; Team 3 now scales the template to the wearer's beat length. Share of the beat interval is a developer guess for Team 3 |
+| `waveform_window_pre_frac` | `0.25` | **needs-review** | Developer choice: beat-shape check starts this share of the beat interval before the peak, so it never reaches the previous pulse (Team 2/3 Day 2 overlap point); tuned on synthetic pulses only |
+| `waveform_window_post_frac` | `0.5` | **needs-review** | Developer choice: beat-shape check ends this share of the beat interval after the peak, before the next pulse; tuned on synthetic pulses only |
 | `sweat_active_nl_min_cm2` | `20.0` | published | Nyein et al. 2021: resting sweat about 1-20 nL/min/cm2 at most sites (Team 2) |
 
 ## quality
@@ -85,6 +87,8 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | Parameter | Default | Status | Source |
 |---|---|---|---|
 | `hr_ceiling_still_bpm` | `150.0` | **needs-review** | Team 3 review, section 6 6.7 'hard ceiling', Team 3's own assumption |
+| `safety_hr_min_beats` | `10` | **needs-review** | Developer guess: fewest detected pulses in a 60 s window before the safety heart rate is read; below it the sensor is likely off the skin |
+| `first_episode_alone` | `'get_help_now'` | **needs-review** | Team 1 Day 2: whether a first-ever episode with no other red flag needs emergency care or a prompt medical check is a clinician's call; kept at emergency until then |
 | `not_settling_s` | `600.0` | **needs-review** | Team 3 review, section 6 6.7, from usual panic time course (Tunnell 2024; Team 1: peak ~10 min) |
 | `irregular_window_s` | `120.0` | **needs-review** | Team 3 review, section 6 6.7, Team 3's own assumption |
 | `irregular_beat_frac` | `0.1` | **needs-review** | Team 3 review, section 6 6.7, Team 3's own assumption; wrist PPG is not a validated rhythm test |

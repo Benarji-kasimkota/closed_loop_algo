@@ -7,4 +7,4 @@ from .config import Config
 from .pipeline import ClosedLoop
 
 __all__ = ["Config", "ClosedLoop"]
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.1.dev0"
