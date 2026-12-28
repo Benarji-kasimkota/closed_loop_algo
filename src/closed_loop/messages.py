@@ -28,13 +28,45 @@ MESSAGES: dict[str, str] = {
     "first_episode_check": "Since this is the first time, please get a medical check soon. If anything gets worse, call your local emergency number.",
     "get_help_now": "Please get medical help now. Call your local emergency number. You can keep the slow breathing going while you call.",
     "known_heart_condition": "You told us you have a heart condition. Please get medical help now. Call your local emergency number. The slow breathing can run while you call.",
-    "not_settling": "Your heart rate has stayed high for a while. Please consider getting medical help. The slow breathing can keep running.",
+    "not_settling": "Your heart rate has stayed up for about 10 minutes. If it doesn't ease soon, it's worth contacting a doctor. The slow breathing can keep running.",
+    "not_settling_firm": "Your heart rate has stayed high for about 30 minutes. Please contact a doctor or urgent care now. If you have chest pain, trouble breathing or feel faint, call your local emergency number.",
+    "sustained_fast_rate": "Your heart rate has been above 120 for about 10 minutes while you've been still. It's worth getting it checked by a doctor, today if you can.",
+    "sudden_jump_check": "Your heart rate went up suddenly and is very steady. A watch can't tell why, so please get it checked by a doctor. If you have chest pain, trouble breathing or feel faint, call your local emergency number.",
     "hr_ceiling": "Your heart rate is very high while you're still. Please get medical help now. Call your local emergency number.",
     "rhythm_check": "Your watch saw an uneven pulse while you were still. A watch can't check heart rhythm properly, so it's worth asking a doctor to check.",
     "sustained_load": "Your watch has seen a lot of high-arousal time over the past few weeks. It may be worth mentioning to a doctor.",
     "baseline_shift": "Your readings this week look different from your usual. Has anything changed, like a new medicine, illness, travel, a new job or the season?",
     "post_episode": "Your heart rate is back near your usual. That lasted {minutes} minutes. You got through it.",
+    # v0.2 escalation step (Feasibility Report). Calm words, one large tap, no fast vibration.
+    "pacer_check_in": "Do you feel better now? Tap once for yes, or turn your wrist for no.",
+    "pacer_check_in_again": "Checking in again. Do you feel better now? Tap once for yes.",
+    "second_session_offer": "That's okay. Would you like another round of slow breathing?",
+    "contact_offer": "Would you like me to message your trusted contact so they can check on you?",
+    "call_button": "If this is a medical emergency, you can call emergency services from here.",
+    "countdown": "You haven't answered and your heart rate is very high. Calling emergency services in {seconds} seconds. Tap to cancel.",
+    "countdown_cancelled": "Okay, no call. I'm still here. The slow breathing can keep running.",
+    "emergency_call_ready": "You haven't answered. Your trusted contact has been told. Tap here to call emergency services.",
+    # Sent to the trusted contact, never to the wearer. Never says "unconscious":
+    # a watch cannot sense consciousness, only whether the person answers (Team 2).
+    "contact_no_answer": "{name}'s watch asked twice whether they felt better and they did not answer. Heart rate {hr} bpm ({grade} signal). Location attached. Please check on them.",
+    "contact_wearer_asked": "{name} asked their watch to let you know they're having a hard time and would like you to check on them. Location attached.",
+    "contact_emergency_called": "{name}'s watch called emergency services. They did not answer two prompts. Heart rate {hr} bpm ({grade} signal). Location attached.",
+    # v0.2 label tap after an episode (Team 1 Phase B day 2): the only way to tell
+    # a sudden wave of fear from stress. Feeds the per-person calibration path.
+    "label_tap": "When you have a moment: what was that like?",
 }
+
+# Shown on the label tap. Keys are internal labels; the wearer sees the text.
+LABEL_OPTIONS = (
+    ("sudden_fear", "A sudden wave of fear"),
+    ("dizzy_or_short_of_air", "Dizzy, choking or short of air"),
+    ("stress", "Stress"),
+    ("exercise", "Exercise"),
+    ("something_else", "Something else"),
+)
+
+# Contact messages go to another person; the wearer's own rules still apply to them.
+CONTACT_MESSAGES = ("contact_no_answer", "contact_wearer_asked", "contact_emergency_called")
 
 CHECK_IN_OPTIONS = ("stressed", "fine", "exercising")
 

@@ -72,6 +72,13 @@ def accelerometer(duration_s: float, kind: str = "still", fs: float = ACC_FS, rn
     acc += rng.normal(0, 0.004, (n, 3))
     if kind == "light":
         acc[:, 0] += 0.04 * np.sin(2 * np.pi * 0.3 * t) + rng.normal(0, 0.01, n)
+    elif kind == "tremor":
+        # 6 Hz trembling of the hand, little slow movement (Team 2: 3-8 Hz band)
+        acc[:, 0] += 0.06 * np.sin(2 * np.pi * 6.0 * t)
+        acc[:, 1] += 0.04 * np.sin(2 * np.pi * 6.0 * t + 1.0)
+    elif kind == "arm_swing":
+        # walking with a 1.1 Hz arm swing (66 swings a minute)
+        acc[:, 0] += 0.25 * np.sin(2 * np.pi * 1.1 * t)
     elif kind == "run":
         acc[:, 0] += 0.6 * np.sin(2 * np.pi * 2.6 * t)
         acc[:, 2] += 0.4 * np.sin(2 * np.pi * 2.6 * t + 0.5)
@@ -97,9 +104,11 @@ def raw_window(t_end: float, hr: float = 65.0, rmssd_ms: float = 45.0, breath_bp
     beats = beat_times(duration_s, hr, rmssd_ms, breath_bpm, irregular_frac=irregular_frac, rng=rng)
     acc = accelerometer(duration_s, motion, rng=rng)
     artifact = None
+    tt = np.arange(int(duration_s * PPG_FS)) / PPG_FS
     if motion == "run":
-        tt = np.arange(int(duration_s * PPG_FS)) / PPG_FS
         artifact = 0.8 * np.sin(2 * np.pi * 2.6 * tt)
+    elif motion == "arm_swing":
+        artifact = 1.5 * np.sin(2 * np.pi * 1.1 * tt)  # sensor slides at the arm rhythm
     ppg = ppg_from_beats(duration_s, beats, breath_bpm, rng=rng, artifact=artifact)
     return SensorWindow(t_end=t_end, ppg=ppg, acc=acc, eda=eda_signal(duration_s, eda_tonic, rng=rng),
                         skin_temp_c=skin_temp, sweat=sweat, hour_of_day=10.0)
@@ -118,7 +127,8 @@ class Person:
 
 def features(t: float, p: Person, rng, *, hr_add: float = 0.0, ln_rmssd_add: float = 0.0, breath_add: float = 0.0,
              eda_add: float = 0.0, temp_add: float = 0.0, motion: MotionClass = MotionClass.STILL, intensity: float = 0.005,
-             irregular_frac: float = 0.0, sweat_active: bool | None = None, hour: float = 10.0, hr_ok: bool = True) -> Features:
+             irregular_frac: float = 0.0, sweat_active: bool | None = None, hour: float = 10.0, hr_ok: bool = True,
+             asleep: bool = False, trembling: bool = False, grade: str | None = None, night_fraction: float | None = None) -> Features:
     hr = p.resting_hr + p.hr_per_g * intensity + hr_add + rng.normal(0, 2.0)
     return Features(
         t_end=t, motion=motion, motion_intensity=intensity, rhythmic_motion=motion == MotionClass.ACTIVE,
@@ -126,7 +136,9 @@ def features(t: float, p: Person, rng, *, hr_add: float = 0.0, ln_rmssd_add: flo
         pnn50=20.0, breathing_rate=p.breathing + breath_add + rng.normal(0, 0.8) if motion == MotionClass.STILL else None,
         eda_tonic=p.eda + eda_add + rng.normal(0, 0.15), eda_scr_per_min=2.0, skin_temp_c=p.skin_temp + temp_add + rng.normal(0, 0.2),
         sweat_active=sweat_active, n_beats=int(hr), accepted_frac=0.95 if hr_ok else 0.3, irregular_frac=irregular_frac,
-        hrv_ok=hr_ok and motion != MotionClass.ACTIVE, hr_ok=hr_ok, asleep=False, hour_of_day=hour,
+        hrv_ok=hr_ok and motion != MotionClass.ACTIVE, hr_ok=hr_ok, asleep=asleep, hour_of_day=hour,
+        trembling=trembling, signal_grade=grade or ("good" if hr_ok else "poor"), ibi_cv=0.03,
+        on_wrist=True, night_fraction=night_fraction,
     )
 
 
@@ -137,7 +149,10 @@ def warm_up(loop, p: Person, days: float = 8.0, every_s: float = 300.0, seed: in
     end = days * 86400.0
     while t < end:
         hour = 10.0  # one time-of-day bin keeps the tests small
-        if rng.random() < active_share:
+        if (t % 86400.0) >= 79200.0:
+            # the last 2 hours of each simulated day are sleep, so the 7-night gate is met
+            loop.process_features(features(t, p, rng, asleep=True, hr_add=-6.0, hour=3.0, night_fraction=0.5))
+        elif rng.random() < active_share:
             inten = rng.uniform(0.03, 0.09)
             loop.process_features(features(t, p, rng, motion=MotionClass.LIGHT, intensity=inten, hour=hour))
         else:
@@ -154,3 +169,8 @@ def run(loop, start: float, n: int, p: Person, rng, hop: float = 10.0, **kw):
         out.append(loop.process_features(features(t, p, rng, **args)))
         t += hop
     return out, t
+
+
+def ramp(n_flat, n_ramp, peak):
+    """Flat for n_flat windows, then a linear rise to peak over n_ramp windows."""
+    return lambda i: 0.0 if i < n_flat else min(peak, peak * (i - n_flat) / max(n_ramp, 1))

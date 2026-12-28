@@ -103,14 +103,27 @@ def test_not_settling_after_ten_minutes_suggests_help():
     assert "not_settling" in message_ids(ds)
 
 
-def test_irregular_beats_on_a_still_wrist_suggest_a_check():
+def test_irregular_beats_for_30_minutes_at_rest_suggest_a_check():
+    # Phase A: irregular beats for at least 30 min at rest (the old 10%/2 min rule was unsupported).
     loop = ClosedLoop()
     rng = np.random.default_rng(4)
     flagged = []
-    for i in range(12):
+    for i in range(200):
+        d = loop.process_features(features(i * 10.0, P, rng, irregular_frac=0.25))
+        flagged += [(d.t_end, f.rule) for f in d.safety]
+    times = [t for t, r in flagged if r == "irregular_beats"]
+    # each window holds the 60 s before its end, so the first window's data starts at -60 s
+    assert times and times[0] >= 1800.0 - 60.0 - 10.0
+
+
+def test_ten_minutes_of_irregular_beats_is_not_enough():
+    loop = ClosedLoop()
+    rng = np.random.default_rng(4)
+    flagged = []
+    for i in range(60):
         d = loop.process_features(features(i * 10.0, P, rng, irregular_frac=0.25))
         flagged += [f.rule for f in d.safety]
-    assert "irregular_beats" in flagged
+    assert "irregular_beats" not in flagged
 
 
 def test_irregular_beats_while_moving_are_not_flagged():
