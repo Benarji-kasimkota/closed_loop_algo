@@ -70,7 +70,7 @@ class ActionLayer:
         return {"mode": "fixed", "inhale_s": c.pacer_inhale_s, "exhale_s": c.pacer_exhale_s, "min_minutes": c.pacer_min_minutes}
 
     def plan(self, level: Level, previous: Level, now: float, breathing_rate: float | None,
-             safety: list[SafetyFlag], quiet_level1: bool = False) -> list[Action]:
+             safety: list[SafetyFlag], quiet_level1: bool = False, quiet_reason: str | None = None) -> list[Action]:
         c = self.cfg
         out: list[Action] = []
 
@@ -80,17 +80,10 @@ class ActionLayer:
             out.append(Action(Command.PHONE_MESSAGE, {"message_id": "pacer_started", "urgent": False}))
             out.append(Action(Command.PHONE_CHECK_IN, {"message_id": "check_in", "options": list(CHECK_IN_OPTIONS)}))
         elif level == Level.RISING and previous == Level.NORMAL:
-            cap = c.max_gentle_offers_per_week
-            if c.level1_silent or quiet_level1:
-                out.append(Action(Command.LOG_ONLY, {"event": "rising"}))
-            elif cap is not None and self.offers_this_week(now) >= cap:
-                out.append(Action(Command.LOG_ONLY, {"event": "rising", "reason": "weekly gentle-offer limit"}))
+            if quiet_level1:
+                out.append(Action(Command.LOG_ONLY, {"event": "rising", "reason": quiet_reason} if quiet_reason else {"event": "rising"}))
             else:
-                self.offers.append(now)
-                self.offered_this_episode = True
-                out.append(Action(Command.HAPTIC_TAP, {"gentle": True}))
-                out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing"}))
-                out.append(Action(Command.PHONE_CHECK_IN, {"message_id": "check_in", "options": list(CHECK_IN_OPTIONS)}))
+                out += self.gentle_offer(now)
 
         if level == Level.NORMAL and previous == Level.HIGH and self.pacer.running:
             minutes = (now - (self.pacer.started_at or now)) / 60.0
@@ -114,6 +107,22 @@ class ActionLayer:
             else:
                 out.append(Action(Command.PHONE_MESSAGE, {"message_id": flag.message_id, "urgent": flag.urgent, "rule": flag.rule}))
         return out
+
+    def gentle_offer(self, now: float) -> list[Action]:
+        """One gentle tap and an offer to breathe, unless silent or over the weekly limit."""
+        c = self.cfg
+        cap = c.max_gentle_offers_per_week
+        if self.offered_this_episode:
+            return []
+        if c.level1_silent:
+            return [Action(Command.LOG_ONLY, {"event": "rising"})]
+        if cap is not None and self.offers_this_week(now) >= cap:
+            return [Action(Command.LOG_ONLY, {"event": "rising", "reason": "weekly gentle-offer limit"})]
+        self.offers.append(now)
+        self.offered_this_episode = True
+        return [Action(Command.HAPTIC_TAP, {"gentle": True}),
+                Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing"}),
+                Action(Command.PHONE_CHECK_IN, {"message_id": "check_in", "options": list(CHECK_IN_OPTIONS)})]
 
     @staticmethod
     def label_tap() -> Action:

@@ -193,6 +193,34 @@ class EscalationConfig:
 
 
 @dataclass(frozen=True)
+class TwoCheckConfig:
+    """Team 3's two-check method (Feasibility Report, "Bennu's adapting-window method"; proposed, untested).
+
+    A gentle offer needs two comparisons to agree while the wearer is at rest:
+    short (the newest stretch against the one just before it, Cheng et al. 2019)
+    and long (the newest stretch against the wearer's lagged baseline). The
+    strict tests run only after a cheap gate (raised heart rate at rest) opens,
+    and their significance level comes from the weekly offer budget.
+    """
+
+    enabled: bool = True
+    gate_hr_z: float = 2.0
+    gate_share: float = 0.8
+    gate_needs_awake: bool = True
+    short_window_s: float = 300.0
+    reading_s: float = 60.0
+    min_readings: int = 4
+    baseline_lag_days: float = 3.0
+    long_test: str = "rank"  # "rank" (one-sided Mann-Whitney on heart rate) or "kernel_landmarks"
+    offers_per_week_for_alpha: float = 1.0
+    assumed_tests_per_week: float = 14.0
+    alpha_max: float = 0.05
+    retest_s: float = 600.0
+    pass_hold_s: float = 600.0
+    apply_to_level2: bool = False
+
+
+@dataclass(frozen=True)
 class Config:
     signal: SignalConfig = field(default_factory=SignalConfig)
     quality: QualityConfig = field(default_factory=QualityConfig)
@@ -201,6 +229,7 @@ class Config:
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     action: ActionConfig = field(default_factory=ActionConfig)
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
+    two_check: TwoCheckConfig = field(default_factory=TwoCheckConfig)
 
 
 T3 = "Team 3 review, section 6"
@@ -344,6 +373,21 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "escalation.auto_call": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): legal question (Illinois bans automatic dialers with no two-way talk); the parts list says apps cannot call 9-1-1 themselves. Off by default"),
     "escalation.message_contact_on_no_answer": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): without a hard sign, message the trusted contact and keep prompting; needs the wearer's consent at setup"),
     "escalation.check_in_only_awake": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): the check-in runs only while awake and while HR is still high (Team 3 assumption)"),
+    "two_check.enabled": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): offer the pacer only when the short and long comparisons agree at rest; untested, so the teams decide whether it stays on"),
+    "two_check.gate_hr_z": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): cheap gate = raised heart rate at rest; how raised is a developer guess"),
+    "two_check.gate_share": ("developer", "Developer guess: share of the gate stretch's readings that must be raised, so one low reading does not close it"),
+    "two_check.gate_needs_awake": ("developer", "Developer choice: an offer during sleep would not be seen; Team 1 to say whether early-night surges should be tested too"),
+    "two_check.short_window_s": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): newest window against the one just before it (Cheng et al. 2019); 5 min is a developer guess"),
+    "two_check.reading_s": ("developer", "Developer choice: one heart-rate reading per minute, so overlapping 60 s windows are not counted as separate evidence (Team 3: overlapping windows make false alarms clump)"),
+    "two_check.min_readings": ("developer", "Developer guess: fewest minute readings on each side before a comparison runs"),
+    "two_check.baseline_lag_days": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): start the baseline a few days back, as WHOOP did (Miller et al. 2020 used nights 7 to 21 back); 3 days is a developer guess"),
+    "two_check.long_test": ("developer", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): Kernel Landmarks or a simpler median test; default is a rank test on heart rate (median-based, one-sided), Kernel Landmarks selectable"),
+    "two_check.offers_per_week_for_alpha": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): alpha = offers allowed a week / tests run a week. 1 a week (Team 3) or 1 a day (apps) is the PI's decision; keep equal to action.max_gentle_offers_per_week"),
+    "two_check.assumed_tests_per_week": ("team-default", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): the gate fires about twice a day, 14 tests a week; used until a week of real counts exists"),
+    "two_check.alpha_max": ("team-default", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): never looser than the usual 95% (alpha 0.05)"),
+    "two_check.retest_s": ("developer", "Developer guess: while the gate stays open, test again at most every 10 min; every test counts toward alpha"),
+    "two_check.pass_hold_s": ("developer", "Developer guess: a pass allows an offer for the next 10 min"),
+    "two_check.apply_to_level2": ("needs-review", "Developer choice: Level 2 (fast surge, pacer at once) is not held back by the two checks in this draft; Team 3 and Team 1 to decide"),
     "action.level1_silent": ("needs-review", "Team 1: alerts can raise anxiety (Ehlers 1988); should Level 1 default to silent logging?"),
 }
 

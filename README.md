@@ -21,6 +21,7 @@ src/closed_loop/
   safety.py          heart-first safety rules that run on every window
   escalation.py      the emergency step after a breathing session (check-in, contact, call button, countdown)
   trends.py          weekly notes on slow resting HR and HRV changes (never alerts)
+  two_checks.py      Team 3's two checks (just changed? unusual for this person?) before a gentle offer
   actions.py         haptic tap and breathing pacer
   messages.py        every word the wearer sees
   classifier.py      stub for a personal model trained on the wearer's answers

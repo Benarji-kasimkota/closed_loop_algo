@@ -158,3 +158,15 @@ def test_t2_ceiling_fires_on_an_ecg_confirmed_fast_still_stretch(tmp_path):
 def test_t5_counts_offers_during_exercise_as_errors():
     rows = [{"test": "T5", "dataset": "d", "subject": "s", "condition": "cycling", "offers_during_exercise": 2}]
     assert runner.judge(rows, runner.DEFAULT_LIMITS)["T5_errors"] == [("d", "s", "cycling", 2)]
+
+
+def test_offer_rate_proof_needs_336_hours_with_no_offers():
+    from closed_loop.harness.runner import DEFAULT_LIMITS, t4_offer_rate_proof
+    short = [{"test": "T4", "dataset": "WESAD", "hours": 30.0, "gentle_offers": 0, "pacer_starts": 0}]
+    r = t4_offer_rate_proof(short, DEFAULT_LIMITS)
+    assert not r["enough_hours"] and not r["shows_under_1_per_week"]
+    long = [{"test": "T4", "dataset": d, "hours": 170.0, "gentle_offers": 0, "pacer_starts": 0} for d in ("A", "B")]
+    r = t4_offer_rate_proof(long, DEFAULT_LIMITS)
+    assert r["enough_hours"] and r["shows_under_1_per_week"] and r["upper95_offers_per_week"] < 1.0
+    one = [{"test": "T4", "dataset": "A", "hours": 340.0, "gentle_offers": 1, "pacer_starts": 0}]
+    assert not t4_offer_rate_proof(one, DEFAULT_LIMITS)["shows_under_1_per_week"]

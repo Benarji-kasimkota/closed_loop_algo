@@ -70,3 +70,22 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 3. Sudden-jump numbers (40 bpm within 60 s to at least 130, beat spread under 4%) are developer placeholders.
 4. The harness seeds each person's baseline from their own rest segment, because public recordings last hours, not weeks. Is that an acceptable shortcut for T4, or should T4 run only on the multi-day nurses' data?
 5. The ECG reference for T1 is a plain Pan-Tompkins-style detector written by the developers. Should we use NeuroKit2 or annotated beats instead?
+
+
+## Two-check questions (Dec 28, follow-up to v0.2)
+
+### For the PI (bennu)
+1. The check's alpha uses `two_check.offers_per_week_for_alpha` (1 a week now). It should match your choice of one gentle offer a week or one a day.
+2. If you can find the paper, figure or talk where you saw the adapting-window method and its 95%, Team 3 can check this version against it.
+
+### For Team 3 (Algorithm)
+1. Gate: heart rate z of at least 2 at rest for 80% of the last 5 minutes (`two_check.gate_hr_z`, `gate_share`, `short_window_s`). These are developer guesses.
+2. Baseline lag of 3 days (`two_check.baseline_lag_days`). Miller et al. 2020 used nights 7 to 21 back. Which do you want?
+3. Kernel Landmarks with 5 minute readings could not confirm a 16 bpm rise at alpha 0.05 in our synthetic test, while the rank test could. Keep the rank test as default?
+4. The short check's smallest possible p with 5 against 5 readings is 1/252. If the gate fires more than about 250 times a week per allowed offer, the short check can never pass. Is a longer short window acceptable?
+5. Level 2 still starts the pacer without the two checks (`two_check.apply_to_level2`). Should the checks hold Level 2 back too?
+6. The public datasets give roughly 70 waking hours in total (WESAD and PPG-DaLiA), well short of the 336 hours needed to show under 1 unneeded offer a week. Which longer non-panic recordings should we add?
+
+### For Team 1 (Psychology)
+1. Requiring a new rise held for 5 minutes delays every gentle offer by at least 5 minutes, and attacks often peak within 10. Is that delay acceptable for a gentle offer?
+2. The gate ignores sleep. Should early-night surges (first third of the night) also be tested?
