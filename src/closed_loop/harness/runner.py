@@ -29,7 +29,7 @@ from ..pipeline import ClosedLoop
 from ..records import Command, Level, MotionClass, SensorWindow
 from . import ecg as ecg_mod
 from .loaders import EXERCISE, REST, Recording
-from .metrics import align_delay, hr_series, match_beats, rmssd_ms, rule_of_three
+from .metrics import align_delay, hr_series, match_beats, poisson_upper_95, rmssd_ms, rule_of_three
 
 SHORTCUT = "baseline seeded from this person's own rest segment; weekly offer limit off while counting"
 
@@ -37,7 +37,9 @@ DEFAULT_LIMITS = {
     "_note": "Placeholders fixed before running (Team 3 11.4). The PI and teams set the real limits.",
     "T1": {"draft_within_f1_points_of_pyppg_at_rest": 1.0, "brockmeier_keep_if_better_by_points": 3.0},
     "T2": {"missed_qualifying_stretches": 0},
-    "T4": {"gentle_offers_per_week": 1, "advice_alerts_per_person_month": 1, "applies_to": "nurses' real working days (Hosseini 2022)"},
+    "T4": {"gentle_offers_per_week": 1, "advice_alerts_per_person_month": 1, "applies_to": "nurses' real working days (Hosseini 2022)",
+           "proof_waking_hours": 336, "waking_hours_per_week": 112,
+           "proof_note": "Feasibility Report (Team 3, Dec 28): zero unneeded offers in 336 waking hours shows under 1 a week with 95% confidence"},
     "T5": {"offers_during_exercise": 0},
     "T7": {"report_only": True, "drop_fractions": [0.1, 0.3, 0.5]},
     "T10": {"countdown_starts_in_healthy_data": 0},
@@ -97,10 +99,11 @@ def seed_baseline(loop: ClosedLoop, feats: list, now: float) -> int:
     c = loop.cfg.baseline
     calm = [f for f in feats if f.motion == MotionClass.STILL and f.hr_ok and f.signal_grade != "poor"]
     b.started_at = now - c.target_days * 86400.0
+    # stored as if recorded days earlier: later exclusions (e.g. the 30 min before a flagged
+    # episode) cannot remove the seed itself, and the two checks' lagged baseline can see it
+    shift = (2.0 + loop.cfg.two_check.baseline_lag_days) * 86400.0
     for f in calm:
-        # stored as if recorded two days earlier, so later exclusions (e.g. the 30 min
-        # before a flagged episode) cannot remove the seed itself
-        b.add_calm(replace(f, t_end=f.t_end - 2 * 86400.0))
+        b.add_calm(replace(f, t_end=f.t_end - shift))
     b.days_seen = set(range(-int(c.min_days_before_alerts) - 1, 0))
     b.nights_seen = set(range(-int(c.min_nights_before_alerts) - 1, 0))
     b.freeze(now)
@@ -138,7 +141,8 @@ def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offer
                      "scored": d.scored, "motion": f.motion.value, "grade": f.signal_grade, "hr": f.hr,
                      "safety_hr": f.safety_hr, "commands": [a.command.value for a in acts],
                      "messages": [a.params.get("message_id") for a in acts if a.command == Command.PHONE_MESSAGE],
-                     "flags": [x.rule for x in d.safety], "trembling": f.trembling})
+                     "flags": [x.rule for x in d.safety], "trembling": f.trembling,
+                     "two_check": None if d.two_check is None else bool(d.two_check["passed"])})
     return {"rows": rows, "n_seed": n_seed, "seed_span": span, "loop": loop}
 
 
@@ -252,7 +256,8 @@ def t4_t5_false_alarms(rec: Recording, cfg: Config, rep: dict | None = None) -> 
         advice = sum(1 for m in msgs if m not in (None, "post_episode", "baseline_shift"))
         flagged = sum(1 for r in rows if r["level"] >= int(Level.RISING))
         scored = sum(1 for r in rows if r["scored"])
-        row = {"test": "T4", "dataset": rec.dataset, "subject": rec.subject, "condition": c, "hours": round(hours, 3),
+        tc = [r.get("two_check") for r in rows if r.get("two_check") is not None]
+        row = {"two_check_tests": len(tc), "two_check_passes": sum(tc), "test": "T4", "dataset": rec.dataset, "subject": rec.subject, "condition": c, "hours": round(hours, 3),
                "windows_scored": scored, "windows_flagged": flagged, "gentle_offers": offers, "pacer_starts": pacer,
                "advice_alerts": advice, "offers_per_hour": None if hours == 0 else offers / hours,
                "pacer_per_hour": None if hours == 0 else pacer / hours, "shortcut": SHORTCUT}
@@ -262,6 +267,34 @@ def t4_t5_false_alarms(rec: Recording, cfg: Config, rep: dict | None = None) -> 
                         "hours": round(hours, 3), "offers_during_exercise": offers + pacer,
                         "windows_scored_during_exercise": scored})
     return out
+
+
+def t4_offer_rate_proof(results: list[dict], limits: dict) -> dict:
+    """Team 3's proof target: every offer in these recordings is unneeded (no panic attacks in them).
+
+    The count is the one place hours are added up across people and datasets, because the
+    target is a total; the per-person rows stay in the T4 results. Pacer starts are counted
+    beside gentle offers, since a Level 2 start in this data is unneeded too.
+    """
+    lim = limits.get("T4", {})
+    per_week = float(lim.get("waking_hours_per_week", 112))
+    need = float(lim.get("proof_waking_hours", 336))
+    rows = [r for r in results if r.get("test") == "T4"]
+    hours = float(sum(r["hours"] for r in rows))
+    offers = int(sum(r["gentle_offers"] for r in rows))
+    pacer = int(sum(r["pacer_starts"] for r in rows))
+    up = poisson_upper_95(offers, hours)
+    up_all = poisson_upper_95(offers + pacer, hours)
+    by_ds: dict = {}
+    for r in rows:
+        d = by_ds.setdefault(r["dataset"], {"hours": 0.0, "gentle_offers": 0, "pacer_starts": 0})
+        d["hours"] += r["hours"]; d["gentle_offers"] += r["gentle_offers"]; d["pacer_starts"] += r["pacer_starts"]
+    return {"test": "T4_proof", "hours": round(hours, 2), "gentle_offers": offers, "pacer_starts": pacer,
+            "upper95_offers_per_week": None if up is None else up * per_week,
+            "upper95_offers_and_pacer_per_week": None if up_all is None else up_all * per_week,
+            "hours_needed": need, "enough_hours": hours >= need,
+            "shows_under_1_per_week": up is not None and up * per_week < 1.0,
+            "by_dataset": by_ds, "shortcut": SHORTCUT}
 
 
 # ---------------------------------------------------------------- T7
@@ -318,6 +351,7 @@ def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict
         res["results"] += t10_auto_call(rec, cfg)
         if not quick:
             res["results"] += t7_signal_loss(rec, cfg)
+    res["results"].append(t4_offer_rate_proof(res["results"], limits))
     res["results"] += NOT_RUNNABLE
     res["pass"] = judge(res["results"], limits)
     return res
@@ -333,5 +367,10 @@ def judge(results: list[dict], limits: dict) -> dict:
             verdict["T5_errors"].append((r["dataset"], r["subject"], r["condition"], r["offers_during_exercise"]))
         if r.get("test") == "T10" and r.get("countdown_starts"):
             verdict["T10_countdowns"].append((r["dataset"], r["subject"], r["countdown_starts"]))
-    verdict["note"] = "T1 and T4 are reported, not judged here: T1 needs pyPPG, T4's limit applies to the nurses' data."
+        if r.get("test") == "T4_proof":
+            verdict["T4_proof"] = {"hours": r["hours"], "hours_needed": r["hours_needed"], "gentle_offers": r["gentle_offers"],
+                                   "upper95_offers_per_week": r["upper95_offers_per_week"],
+                                   "shows_under_1_per_week": r["shows_under_1_per_week"]}
+    verdict["note"] = ("T1 and T4 are reported, not judged here: T1 needs pyPPG, T4's limit applies to the nurses' data. "
+                       "T4_proof shows whether the recordings are long enough to show under 1 unneeded offer a week.")
     return verdict

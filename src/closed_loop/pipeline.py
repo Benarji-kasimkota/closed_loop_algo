@@ -22,6 +22,13 @@ v0.2 adds, in this order inside each window:
   * long-term weekly notes (trends.py);
   * output "unexplained_arousal" with a confidence, the signal grade and the
     calm context on every decision.
+
+v0.2 follow-up (Team 3, Feasibility Report, Dec 28; two_checks.py): a gentle
+offer at Level 1 needs the two checks to agree (newest 5 min against the 5 min
+before, and against the lagged baseline) while the wearer is at rest and awake.
+The checks run only when the raised-heart-rate-at-rest gate opens. A rise
+without their agreement is logged only. If they agree later in the same
+episode, the offer is made then. Level 2 and the safety rules are unchanged.
 """
 
 from __future__ import annotations
@@ -39,6 +46,7 @@ from .expected_state import ActivityHRModel
 from .features import extract
 from .safety import SafetyLayer
 from .trends import Trends
+from .two_checks import TwoCheck
 from .detector import ChangePoint
 from .dsp.filters import bandpass
 from .dsp.ppg_peaks import detect_peaks
@@ -80,6 +88,7 @@ class ClosedLoop:
         self._last_features: Features | None = None
         self.escalation = Escalation(self.cfg.escalation, self.cfg.safety, self.profile)
         self.trends = Trends(self.cfg.baseline)
+        self.two_check = TwoCheck(self.cfg.two_check)
         self.change_point = ChangePoint(self.cfg.detector.cp_minute_s, self.cfg.detector.cp_drift_z, self.cfg.detector.cp_threshold_z)
         self._last_active_t = float("-inf")
         self._session_checked = False
@@ -148,6 +157,12 @@ class ClosedLoop:
         heat = bool(f.sweat_active) and f.motion == MotionClass.STILL and (z.get("skin_temp_c") or 0.0) >= c.detector.heat_skin_temp_z
         cp = self.change_point.push(now, z.get("hr") if f.hr_ok and f.signal_grade != "poor" else None)
 
+        tc = None
+        if c.two_check.enabled:
+            self.two_check.push(f, z.get("hr"))
+            r2 = self.two_check.step(now, f, self.baseline)
+            tc = None if r2 is None else r2.as_dict()
+
         res = self.detector.step(f, z, hr_elev, heat)
         if res.level == Level.HIGH and self.actions.pacer.running:
             self.safety.pacer_started(now)
@@ -155,7 +170,17 @@ class ClosedLoop:
             self._episode_start_t = now
         flags += self.safety.on_level(res.level, res.previous, now)
         quiet = not self.baseline.offers_allowed(now)
-        acts = self.actions.plan(res.level, res.previous, now, f.breathing_rate, flags, quiet_level1=quiet)
+        quiet_reason = None
+        two_ok = (not c.two_check.enabled) or self.two_check.passed_recently(now)
+        if not quiet and not two_ok:
+            quiet, quiet_reason = True, "the two checks have not agreed"
+        acts = self.actions.plan(res.level, res.previous, now, f.breathing_rate, flags,
+                                 quiet_level1=quiet, quiet_reason=quiet_reason)
+        if (c.two_check.enabled and tc is not None and tc["passed"] and res.level == Level.RISING
+                and res.previous == Level.RISING and self.baseline.offers_allowed(now)):
+            acts += self.actions.gentle_offer(now)  # the checks agreed after the rise began
+        if tc is not None:
+            res.reasons.append(f"two checks: {tc['reason']} (alpha {tc['alpha']:.3f})")
         if any(a.command == Command.START_PACER for a in acts):
             self.safety.pacer_started(now)
             self._session_checked = False
@@ -172,7 +197,8 @@ class ClosedLoop:
             self._week_flagged += int(res.level >= Level.RISING)
         output = "unexplained_arousal" if res.level >= Level.RISING else None
         return Decision(now, res.level, res.score, res.reasons, acts, flags, scored=res.scored, output=output,
-                        confidence=res.confidence, signal_grade=f.signal_grade, calm_context=res.calm_context, change_point_t=cp)
+                        confidence=res.confidence, signal_grade=f.signal_grade, calm_context=res.calm_context, change_point_t=cp,
+                        two_check=tc)
 
     def _escalation_tick(self, f: Features, hr_med: float | None, level: Level, now: float) -> list[Action]:
         out: list[Action] = []

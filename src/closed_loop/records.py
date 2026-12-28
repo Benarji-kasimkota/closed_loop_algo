@@ -144,3 +144,4 @@ class Decision:
     signal_grade: str = "unknown"
     calm_context: str | None = None  # "rest", "early_sleep" or None
     change_point_t: float | None = None  # minute-level change point, report-only in v0.2
+    two_check: dict | None = None  # result of the two checks when they ran this window

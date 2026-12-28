@@ -83,3 +83,11 @@ def rule_of_three(events: int, hours: float) -> float | None:
     if hours <= 0:
         return None
     return 3.0 / hours if events == 0 else None
+
+
+def poisson_upper_95(events: int, hours: float) -> float | None:
+    """Exact one-sided 95% upper bound on an event rate per hour (Poisson). Zero events gives about 3/N."""
+    if hours <= 0:
+        return None
+    from scipy.stats import chi2
+    return float(chi2.ppf(0.95, 2 * (events + 1)) / 2.0 / hours)

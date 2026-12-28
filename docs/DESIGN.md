@@ -169,7 +169,17 @@ Built from the Feasibility Report and the Phase B day 1 and day 2 findings. Ever
 - At most one gentle offer a week by default (`action.max_gentle_offers_per_week`, disputed: some apps use one a day).
 - With a panic disorder history: step-down pacer and silent Level 1 by default.
 
-### 5.7 Public-data harness (`src/closed_loop/harness/`, `tools/run_public_tests.py`)
+### 5.7 Two checks before a gentle offer (Team 3, Feasibility Report Dec 28; `two_checks.py`)
+Proposed by Team 3 from Bennu's description of an adapting-window method; untested. The rolling part follows Cheng et al. 2019 (Tufts), the lagged median baseline follows Miller et al. 2020 (WHOOP).
+- Gate first: heart rate raised against the baseline (z of at least 2) at rest and awake, for most of the last 5 minutes. Only then do the strict tests run, and at most once every 10 minutes while the gate stays open.
+- Short check: the newest 5 minutes against the 5 minutes just before (did something just change?).
+- Long check: the newest 5 minutes against this person's baseline for this time of day, using only windows older than 3 days. Flagged windows never enter the baseline.
+- Both are one-sided rank tests on one heart-rate reading per minute (the minute's median), so overlapping windows don't count as separate evidence. Kernel Landmarks can be chosen for the long check, but with five readings it is much weaker than the rank test (see `tests/test_two_checks.py`).
+- Significance level: offers allowed a week divided by tests run a week (at least 14 assumed), never looser than 0.05. With 5 against 5 readings the smallest possible p is 1/252, so if tests become frequent enough that alpha drops below that, the short check can never pass; the result says so.
+- A Level 1 rise without both checks agreeing is logged only. If they agree later in the same episode, the offer is made then. Level 2 and every safety rule are unchanged (`two_check.apply_to_level2` is off).
+- `two_check.enabled = False` gives the v0.2 behaviour.
+
+### 5.8 Public-data harness (`src/closed_loop/harness/`, `tools/run_public_tests.py`)
 See `docs/TESTING.md`.
 
 ## 6. What is not in this draft

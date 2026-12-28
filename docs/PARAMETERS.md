@@ -173,3 +173,23 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `message_contact_on_no_answer` | `True` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): without a hard sign, message the trusted contact and keep prompting; needs the wearer's consent at setup |
 | `check_in_only_awake` | `True` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): the check-in runs only while awake and while HR is still high (Team 3 assumption) |
 
+## two_check
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `enabled` | `True` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): offer the pacer only when the short and long comparisons agree at rest; untested, so the teams decide whether it stays on |
+| `gate_hr_z` | `2.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): cheap gate = raised heart rate at rest; how raised is a developer guess |
+| `gate_share` | `0.8` | developer | Developer guess: share of the gate stretch's readings that must be raised, so one low reading does not close it |
+| `gate_needs_awake` | `True` | developer | Developer choice: an offer during sleep would not be seen; Team 1 to say whether early-night surges should be tested too |
+| `short_window_s` | `300.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): newest window against the one just before it (Cheng et al. 2019); 5 min is a developer guess |
+| `reading_s` | `60.0` | developer | Developer choice: one heart-rate reading per minute, so overlapping 60 s windows are not counted as separate evidence (Team 3: overlapping windows make false alarms clump) |
+| `min_readings` | `4` | developer | Developer guess: fewest minute readings on each side before a comparison runs |
+| `baseline_lag_days` | `3.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): start the baseline a few days back, as WHOOP did (Miller et al. 2020 used nights 7 to 21 back); 3 days is a developer guess |
+| `long_test` | `'rank'` | developer | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): Kernel Landmarks or a simpler median test; default is a rank test on heart rate (median-based, one-sided), Kernel Landmarks selectable |
+| `offers_per_week_for_alpha` | `1.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): alpha = offers allowed a week / tests run a week. 1 a week (Team 3) or 1 a day (apps) is the PI's decision; keep equal to action.max_gentle_offers_per_week |
+| `assumed_tests_per_week` | `14.0` | team-default | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): the gate fires about twice a day, 14 tests a week; used until a week of real counts exists |
+| `alpha_max` | `0.05` | team-default | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): never looser than the usual 95% (alpha 0.05) |
+| `retest_s` | `600.0` | developer | Developer guess: while the gate stays open, test again at most every 10 min; every test counts toward alpha |
+| `pass_hold_s` | `600.0` | developer | Developer guess: a pass allows an offer for the next 10 min |
+| `apply_to_level2` | `False` | **needs-review** | Developer choice: Level 2 (fast surge, pacer at once) is not held back by the two checks in this draft; Team 3 and Team 1 to decide |
+
