@@ -28,14 +28,27 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `waveform_window_pre_frac` | `0.25` | **needs-review** | Developer choice: beat-shape check starts this share of the beat interval before the peak, so it never reaches the previous pulse (Team 2/3 Day 2 overlap point); tuned on synthetic pulses only |
 | `waveform_window_post_frac` | `0.5` | **needs-review** | Developer choice: beat-shape check ends this share of the beat interval after the peak, before the next pulse; tuned on synthetic pulses only |
 | `sweat_active_nl_min_cm2` | `20.0` | published | Nyein et al. 2021: resting sweat about 1-20 nL/min/cm2 at most sites (Team 2) |
+| `tremor_band_hz` | `(3.0, 8.0)` | **needs-review** | Team 2 sensing doc section 12 (Phase B day 2): 3-8 Hz trembling flag. Team 3 6.1 wrote 4-12 Hz; the two teams to agree |
+| `arm_swing_band_hz` | `(0.5, 3.0)` | team-default | Team 3 6.1: walking is a slow regular swing of about 1-3 Hz |
+| `tremor_min_share` | `0.5` | developer | Developer guess: share of movement power in the trembling band before a window is called trembling; tune on lab data with a known tremor |
+| `arm_swing_max_share` | `0.3` | developer | Developer guess: a trembling window must have little arm-swing power, or it is movement |
+| `grade_window_s` | `10.0` | team-default | Team 2 sensing doc section 12 (Phase B day 2): grade every 10 s window |
+| `grade_fair_motion_sd_g` | `0.02` | device | Team 2 sensing doc section 12 (Phase B day 2): above a set movement level a window is fair at best; set from PPG-DaLiA sitting vs stairs |
+| `rhythm_lock_band_hz` | `(0.5, 3.5)` | team-default | Team 2 sensing doc section 12 (Phase B day 2): arm rhythm in the heart-rate range 0.5-3.5 Hz (Bent 2020) |
+| `rhythm_lock_min_share` | `0.4` | developer | Developer guess: how dominant the arm rhythm must be before the lock check applies |
+| `rhythm_lock_tol_bpm` | `6.0` | developer | Developer guess: pulse estimate within this many bpm of the arm rhythm or its double counts as locked |
+| `grade_poor_marked_frac` | `0.1` | team-default | Team 2 sensing doc section 12 (Phase B day 2): more than about 1 in 10 beats marked -> poor |
+| `grade_min_clean_s` | `5.0` | team-default | Team 2 sensing doc section 12 (Phase B day 2): heart rate needs at least 5 s of clean beats |
+| `grade_min_template_corr` | `0.5` | team-default | Team 2 sensing doc section 12 (Phase B day 2): pulses below 0.5 quality rejected (TU/e 2017 abstract, not peer reviewed) |
+| `grade_min_usable_subwindows` | `3` | developer | Developer guess: a 60 s window reports heart rate only if at least 3 of its six 10 s parts are fair or good |
 
 ## quality
 
 | Parameter | Default | Status | Source |
 |---|---|---|---|
-| `ibi_min_ms` | `300.0` | team-default | Team 3 review, section 6 6.1 beat quality |
+| `ibi_min_ms` | `270.0` | team-default | Team 2 sensing doc section 12: accept intervals 0.27-2.0 s (30-220 bpm); was 300 ms in v0.1 |
 | `ibi_max_ms` | `2000.0` | team-default | Team 3 review, section 6 6.1 beat quality |
-| `neighbour_max_dev` | `0.2` | team-default | Team 3 review, section 6 6.1 beat quality |
+| `neighbour_max_dev` | `0.3` | **needs-review** | Team 2 sensing doc section 12: a person-specific share starting near 30%, not a fixed 20% (Karlsson 2012); was 0.20 in v0.1 |
 | `neighbour_count` | `5` | team-default | Team 3 review, section 6 6.1 beat quality |
 | `template_min_corr` | `0.9` | team-default | Team 3 review, section 6 6.1 beat quality |
 | `window_min_accept_frac` | `0.8` | team-default | Team 3 review, section 6 6.1 window quality |
@@ -54,6 +67,18 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `drift_alpha` | `0.01` | developer | Kernel landmarks paper does not state how its p-value is set (Team 3 6.2) |
 | `rebaseline_days` | `7.0` | team-default | Team 3 review, section 6 6.2 drift check |
 | `exclude_after_stressed_s` | `3600.0` | developer | Developer guess: after a 'stressed' answer, keep the next hour out of the baseline (Team 3 6.2: no user-reported stress) |
+| `refresh_every_days` | `1.0` | team-default | Team 3 11.2 and 12.3: 28-day median updated each night |
+| `min_nights_before_alerts` | `7` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: no gentle offers until 7 nights and 7 days (Alavi 2022) |
+| `drift_pause_days` | `7.0` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: when the drift check fires, pause offers and relearn for 7 days |
+| `exclude_after_exercise_s` | `5400.0` | team-default | Team 3 6.4: HR only, no HRV, for about 90 min after exercise; also kept out of the baseline |
+| `exclude_around_episode_s` | `1800.0` | developer | Developer guess: calm windows within 30 min of a flagged episode stay out of the baseline (Team 3 12.3: flagged episodes left out) |
+| `hrv_avg_days` | `7` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: lnRMSSD 7-day rolling average (AIS guide, Plews) |
+| `hrv_min_good_nights` | `3` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: valid only with at least 3 good nights in 7 |
+| `hrv_typical_days` | `60` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: compared with a 60-day typical value |
+| `hrv_change_cv_mult` | `0.5` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: change counts beyond 0.5 x the person's 60-day CV |
+| `reference_days` | `28.0` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: fixed reference from the first month |
+| `slow_rise_bpm` | `3.0` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: a 3 bpm rise held for 2 weeks gives a weekly note, not an alert (Alavi 2022: daily 3 bpm too noisy) |
+| `slow_rise_weeks` | `2` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3 |
 
 ## detector
 
@@ -81,6 +106,15 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `unscored_reset_s` | `300.0` | developer | Developer choice: an episode level is dropped after 5 min with no judgeable window (e.g. the wearer walks away); open question |
 | `heat_context_suppresses_level1` | `True` | developer | Team 3 8.1: heat shows sodium rising with no motion; skin temperature separates it. Only Level 1 is softened, never Level 2 |
 | `heat_skin_temp_z` | `2.0` | developer | Developer guess |
+| `hrv_direction_free` | `True` | team-default | Team 1 doc, Phase B day 2: don't hard-code an HRV direction; use HRV only as deviation from the person's baseline |
+| `l2_hrv_alone_corroborates` | `False` | developer | Team 1 Phase B day 2 ranks HRV weakest with a disputed direction, so an HRV change alone does not confirm Level 2; needs Team 1 review |
+| `calm_context_weight` | `1.2` | **needs-review** | Team 1 doc, Phase B day 2: weight up a surge at rest, while relaxing and in the first third of sleep; the weight is a developer guess |
+| `early_night_share` | `0.3333333333333333` | team-default | Team 1 doc, Phase B day 2: most night attacks in the first third of the night (Nakamura 2013) |
+| `cp_minute_s` | `60.0` | team-default | Team 1 doc, Phase B day 2: work at minute resolution (Meuret 2011) |
+| `cp_drift_z` | `0.5` | developer | Developer guess: CUSUM allowance in z units |
+| `cp_threshold_z` | `4.0` | developer | Developer guess: CUSUM alarm level in z units; report-only in v0.2 |
+| `trembling_peak_needs_next_minute` | `True` | team-default | Team 2 sensing doc section 12 (Phase B day 2): don't trust a peak HR from trembling windows unless the next minute agrees |
+| `confidence_slope` | `1.5` | developer | Developer choice: logistic slope turning the stress score into the 0-1 confidence that goes with 'unexplained arousal' |
 
 ## safety
 
@@ -89,9 +123,23 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `hr_ceiling_still_bpm` | `150.0` | **needs-review** | Team 3 review, section 6 6.7 'hard ceiling', Team 3's own assumption |
 | `safety_hr_min_beats` | `10` | **needs-review** | Developer guess: fewest detected pulses in a 60 s window before the safety heart rate is read; below it the sensor is likely off the skin |
 | `first_episode_alone` | `'get_help_now'` | **needs-review** | Team 1 Day 2: whether a first-ever episode with no other red flag needs emergency care or a prompt medical check is a clinician's call; kept at emergency until then |
-| `not_settling_s` | `600.0` | **needs-review** | Team 3 review, section 6 6.7, from usual panic time course (Tunnell 2024; Team 1: peak ~10 min) |
-| `irregular_window_s` | `120.0` | **needs-review** | Team 3 review, section 6 6.7, Team 3's own assumption |
-| `irregular_beat_frac` | `0.1` | **needs-review** | Team 3 review, section 6 6.7, Team 3's own assumption; wrist PPG is not a validated rhythm test |
+| `not_settling_s` | `600.0` | **needs-review** | Feasibility Report: gentle advice at 10 min (Marshall-Berenz 2011: 58.5% of attacks under 10 min) |
+| `not_settling_firm_s` | `1800.0` | **needs-review** | Feasibility Report safety table: firmer advice at about 30 min (Marshall-Berenz 2011: 4.9% of attacks last 30-60 min) |
+| `sustained_hr_bpm` | `120.0` | **needs-review** | Feasibility Report: 120 bpm while still for 10 min, an advice step, not an emergency (Apple high heart rate alert) |
+| `sustained_hr_s` | `600.0` | **needs-review** | Feasibility Report: 10 minutes |
+| `sustained_min_cover` | `0.5` | **needs-review** | Developer guess: share of the 10 min that must have a heart-rate reading (Team 3 T7: rules must still fire with lost windows) |
+| `sustained_share_above` | `0.9` | **needs-review** | developer choice: 90% of rated windows at or above the rate count as 'for 10 minutes', so one noisy reading does not cancel the advice |
+| `jump_bpm` | `40.0` | **needs-review** | Feasibility Report: sudden step to a high steady rate (PSVT); a cardiologist to set the numbers |
+| `jump_within_s` | `60.0` | **needs-review** | Feasibility Report: within a few beats; 60 s is the shortest step the 60 s windows can see |
+| `jump_min_bpm` | `130.0` | **needs-review** | Feasibility Report: PSVT runs at 120-230 bpm (Johns Hopkins); cardiologist to set |
+| `jump_max_ibi_cv` | `0.04` | **needs-review** | Developer guess for 'very steady rate'; cardiologist to set |
+| `irregular_window_s` | `1800.0` | **needs-review** | Feasibility Report: irregular readings for at least 30 min at rest, outside pacer sessions (Team 1 Day 4; Lubitz 2022). Replaces the unsourced 2 min |
+| `irregular_beat_frac` | `0.15` | **needs-review** | Developer guess: share of timing-only rejects that makes one 60 s reading count as irregular. Replaces the unsourced 10% rule |
+| `irregular_min_readings` | `10` | **needs-review** | Feasibility Report: repeated readings over at least 30 min (Lubitz 2022; Perez 2019 repeated readings 84% vs 71% for one) |
+| `irregular_reading_share` | `0.8` | **needs-review** | Developer guess: share of 60 s readings that must look irregular across the 30 min |
+| `trembling_confirm_s` | `60.0` | **needs-review** | Team 2 sensing doc section 12 (Phase B day 2): a peak heart rate from a trembling window counts only if the next minute agrees |
+| `weak_pulse_drop` | `0.4` | **needs-review** | Team 3 6.1: log a sudden fall in accepted beats while still, never treat it as normal; size is a developer guess |
+| `weak_pulse_floor` | `0.4` | **needs-review** | Developer guess, as above |
 | `sustained_load_weeks` | `4` | **needs-review** | Team 3 review, section 6 6.7 month-long load; Faresjo 2020 is group-level only |
 | `sustained_load_frac` | `0.1` | **needs-review** | Developer guess for 'flagged-arousal time stays high' |
 
@@ -106,4 +154,22 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `pacer_target_bpm` | `6.0` | published | You et al. 2021 |
 | `pacer_step_bpm_per_min` | `1.0` | developer | Developer guess for step_down mode |
 | `level1_silent` | `False` | **needs-review** | Team 1: alerts can raise anxiety (Ehlers 1988); should Level 1 default to silent logging? |
+| `max_gentle_offers_per_week` | `1` | **needs-review** | Team 3 11.3 and 12.4: at most one gentle offer a week (disputed: Sense2Stop used one a day); Team 1 and the PI decide; None turns the cap off for testing |
+| `panic_history_pacer_mode` | `'step_down'` | team-default | Team 3 6.5: step-down pacer by default for people with a panic disorder history |
+| `panic_history_level1_silent` | `True` | team-default | Team 3 6.5: silent Level 1 by default for people with a panic disorder history (Ehlers 1988) |
+
+## escalation
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `session_s` | `300.0` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): pacer session length before the check-in; from the pacer settings (5 min) |
+| `prompt_timeout_s` | `60.0` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): placeholder wait for an answer to each prompt |
+| `prompts_before_no_answer` | `2` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): 'did not answer two prompts' |
+| `settle_toward_baseline_frac` | `0.5` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): settled = says yes, backed by HR moving back toward baseline (Team 2); share of the rise that must be gone is a developer guess |
+| `hard_sign_hr_bpm` | `150.0` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): hard sign, at least 150 bpm at rest (Team 1) |
+| `still_before_countdown_s` | `60.0` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): about a minute without movement (Apple fall detection waits about a minute) |
+| `countdown_s` | `30.0` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): loud 30 s countdown with a cancel button |
+| `auto_call` | `False` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): legal question (Illinois bans automatic dialers with no two-way talk); the parts list says apps cannot call 9-1-1 themselves. Off by default |
+| `message_contact_on_no_answer` | `True` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): without a hard sign, message the trusted contact and keep prompting; needs the wearer's consent at setup |
+| `check_in_only_awake` | `True` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): the check-in runs only while awake and while HR is still high (Team 3 assumption) |
 

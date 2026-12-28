@@ -1,0 +1,101 @@
+"""Run Team 3's public-data tests on datasets you have downloaded yourself.
+
+Usage (from the repo root, with the package installed: pip install -e .):
+
+    python tools/run_public_tests.py --wesad PATH/TO/WESAD --dalia PATH/TO/PPG_FieldStudy --out results
+
+PATH/TO/WESAD holds S2/S2.pkl ... (the UCI download unzipped); PATH/TO/PPG_FieldStudy
+holds S1/S1.pkl ... . --e4 takes one or more Empatica E4 export folders. --quick skips
+T7 (signal loss), which replays each recording three more times.
+
+Before anything runs, the script writes the frozen header (model version, config hash,
+pass limits) to OUT/<run>/pass_limits.json, as Team 3 11.4 asks. Results go to
+results.json (every row) and summary.md (per dataset, person and condition).
+Check each dataset's licence before use (Team 3 11.4).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+from closed_loop.config import Config
+from closed_loop.harness import loaders, runner
+
+
+def find_pickles(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("S*.pkl") if p.stem == p.parent.name or p.parent == root)
+
+
+def summary_md(res: dict) -> str:
+    h = res["header"]
+    lines = [f"# Public-data test run", "", f"Model {h['model_version']}, config {h['config_hash']}.",
+             f"Shortcut: {h['shortcut']}.", ""]
+    by_test: dict = {}
+    for r in res["results"]:
+        by_test.setdefault(r["test"], []).append(r)
+    for test in sorted(by_test, key=lambda t: (len(t), t)):
+        rows = by_test[test]
+        lines.append(f"## {test}")
+        keys = [k for k in rows[0] if k not in ("test", "shortcut", "reference", "pyppg")]
+        for r in rows[1:]:
+            keys += [k for k in r if k not in keys and k not in ("test", "shortcut", "reference", "pyppg")]
+        lines.append("| " + " | ".join(keys) + " |")
+        lines.append("|" + "---|" * len(keys))
+        for r in rows:
+            vals = []
+            for k in keys:
+                v = r.get(k, "")
+                vals.append(f"{v:.2f}" if isinstance(v, float) else str(v))
+            lines.append("| " + " | ".join(vals) + " |")
+        lines.append("")
+    lines.append("## Pass checks")
+    lines.append("```")
+    lines.append(json.dumps(res["pass"], indent=2, default=str))
+    lines.append("```")
+    lines.append("")
+    lines.append("A pass means ready for the pilot, not that the device detects panic (Team 3 11.4).")
+    return "\n".join(lines)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--wesad", type=Path)
+    ap.add_argument("--dalia", type=Path)
+    ap.add_argument("--e4", type=Path, nargs="*", default=[])
+    ap.add_argument("--out", type=Path, default=Path("results"))
+    ap.add_argument("--limits", type=Path, help="JSON pass limits (default: Team 3 placeholders)")
+    ap.add_argument("--subjects", nargs="*", help="only these subject ids, e.g. S2 S3")
+    ap.add_argument("--quick", action="store_true")
+    a = ap.parse_args()
+
+    cfg = Config()
+    limits = json.loads(a.limits.read_text()) if a.limits else runner.DEFAULT_LIMITS
+    run_dir = a.out / time.strftime("%Y%m%d-%H%M%S")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "pass_limits.json").write_text(json.dumps(runner.frozen_header(cfg, limits), indent=2))
+    print(f"frozen header written to {run_dir / 'pass_limits.json'}")
+
+    recs = []
+    if a.wesad:
+        recs += [loaders.load_wesad(p) for p in find_pickles(a.wesad)]
+    if a.dalia:
+        recs += [loaders.load_dalia(p) for p in find_pickles(a.dalia)]
+    recs += [loaders.load_e4_folder(p) for p in a.e4]
+    if a.subjects:
+        recs = [r for r in recs if r.subject in set(a.subjects)]
+    if not recs:
+        raise SystemExit("no recordings found")
+    print(f"{len(recs)} recordings: " + ", ".join(f"{r.dataset}/{r.subject}" for r in recs))
+
+    res = runner.run_all(recs, cfg, limits, quick=a.quick)
+    (run_dir / "results.json").write_text(json.dumps(res, indent=2, default=str))
+    (run_dir / "summary.md").write_text(summary_md(res))
+    print(f"results in {run_dir}")
+    print(json.dumps(res["pass"], indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

@@ -15,7 +15,36 @@ All test data is made up by `tests/synthetic.py`. Nothing comes from real people
 | `tests/test_closed_loop.py` | Scenarios: calm stays normal; a fast surge at rest starts the pacer and asks the red-flag question; a surge without an RMSSD drop still reaches Level 2 when breathing agrees; a heart-rate rise alone does not; a slow build gives Level 1 only; cardio is not judged and is followed by a lockout; a coffee-sized rise stays below Level 2; heat context logs Level 1 quietly; "I'm fine" answers raise the Level 1 bar; the wearer can stop the pacer |
 | `tests/test_safety.py` | The heart-rate ceiling works before a baseline exists, ignores exercise, does not depend on beat quality, and fires on a fast irregular rhythm in raw signal but not on a normal one; red-flag questions come one at a time, any symptom yes gives the get-help message, a first episode alone follows the clinician setting, a joined answer is refused; known heart disease always gets the help message; not settling after 10 minutes; irregular beats on a still wrist, not while moving; answers can't silence safety; the four-week load rule |
 
+| `tests/test_escalation.py` | The emergency step: no call after one session; settled ends it; "not better" gives a second session, contact offer and call button; two missed prompts message the contact and keep prompting; a hard sign plus a still minute starts the countdown; no automatic call unless turned on; cancel works; movement resets the still minute; no prompts while asleep; button presses are logged; every emergency setting is needs-review |
+| `tests/test_v02_rules.py` | 120 bpm for 10 min at rest gives calm advice; trembling can't trip the ceiling alone; gentle then firm not-settling advice; offers wait 7 days and 7 nights; poor windows stay out of the baseline; drift pauses offers 7 days then relearns; exercise and the 90 min after stay out; HRV alone doesn't confirm Level 2; output is "unexplained arousal" with a confidence; poor signal is unknown; trembling delays Level 2; one gentle offer a week; label tap after an episode; panic-history defaults; slow resting HR rise gives one weekly note |
+| `tests/test_grade.py` | Signal grade on raw synthetic signals: clean still is good; trembling is marked, not rejected; a pulse locked to the arm swing is poor; running is never good |
+| `tests/test_harness.py` | Harness on synthetic files written in the datasets' own formats: WESAD loader and units, the safe unpickler refuses code, the ECG reference, beat matching with the wrist delay, all runnable tests end to end, the E4 folder loader, T2 fires on a fast still stretch |
+
 These tests show the code does what the design says. They say nothing about how well it works on people.
+
+## Public-data harness (v0.2, Team 3 sections 11.4 and 12.5)
+
+Download the datasets yourself and check each licence first. Then, from the repo root:
+
+```
+python tools/run_public_tests.py --wesad PATH/TO/WESAD --dalia PATH/TO/PPG_FieldStudy --out results
+```
+
+The script writes the frozen header (model version, config hash, pass limits) before running anything, then `results.json` and `summary.md`. Results are per dataset, person and condition, never pooled.
+
+| Test | Runs now on | Notes |
+|---|---|---|
+| T1 beat detection | WESAD and PPG-DaLiA chest ECG | Draft detector against R peaks from a plain Pan-Tompkins-style detector; one wrist delay per person from the rest segment; F1, beat-interval error, RMSSD error. pyPPG compared once installed |
+| T2 safety rules under motion | Same | Qualifying stretches from ECG heart rate (150 or more while still; 120 or more for 10 min at rest); misses and delay |
+| T4 false alarms | Same, by condition | Gentle offers, pacer starts and advice alerts per hour. The weekly offer limit is off while counting |
+| T5 motion gate | PPG-DaLiA activities | Any offer during stairs, table soccer, cycling or walking is an error |
+| T7 signal loss | Same | 10%, 30%, 50% of windows removed; safety flags and T2 misses compared |
+| T10 automatic call | Same | Prompts are never answered; countdown starts must be zero; rule of three gives the upper bound |
+| T3, T6, T8, T9 | Not yet | Need MIMIC PERform AF and Bacevičius (T3, T8), GalaxyPPG and HEART-Watch (T6), multi-day data (T9; a synthetic version is in `tests/test_v02_rules.py`) |
+
+Shortcut: public recordings last hours, so each person's baseline is seeded from their own rest segment (WESAD baseline, PPG-DaLiA sitting). This overstates how well the baseline is known.
+
+What a pass can show and what it can't: see Team 3 11.4. A pass means ready for the pilot, not that the device detects panic.
 
 ## What comes next: the researchers' rigorous test plan
 

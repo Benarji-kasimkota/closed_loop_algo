@@ -41,3 +41,32 @@ Every safety number is a guess and needs a clinician's review before any use wit
 3. The 10% irregular-beat cut-off (`safety.irregular_beat_frac`).
 
 Also to review: the 10-minute not-settling rule and the 30-minute firmer step, the red-flag question list, and the four-week load rule.
+
+
+## v0.2 questions (Dec 28)
+
+### For the PI (bennu)
+1. Gentle offers: one a week (Team 3's limit, the current default) or one a day (Sense2Stop)? (`action.max_gentle_offers_per_week`)
+2. Automatic emergency call: stays off (`escalation.auto_call = False`) until a lawyer checks the Illinois automatic-dialer rule and a clinician reviews the hard signs. Who should we ask?
+3. Trusted contact: the model only messages a contact the wearer agreed to at setup (`UserProfile.trusted_contact_consented`). Does the contact also need to agree?
+4. The repository is still public.
+
+### For Team 1 (Psychology)
+1. Settled = says better and HR at least half way back to baseline (`escalation.settle_toward_baseline_frac`). Is half right?
+2. After two missed prompts the watch keeps prompting every minute with no end. Should it stop after some time, and what then?
+3. HRV alone can no longer confirm Level 2 (`detector.l2_hrv_alone_corroborates`). Agree?
+4. Calm-context weight 1.2 and the first third of the night are placeholders (`detector.calm_context_weight`, `early_night_share`).
+5. Please review the new wording: check-in prompts, second session, contact messages, countdown, label tap.
+
+### For Team 2 (Sensing)
+1. Trembling band: Team 2 says 3 to 8 Hz, Team 3 said 4 to 12 Hz. The code uses 3 to 8 (`signal.tremor_band_hz`).
+2. The motion gate now uses the spread of the whole acceleration vector. The 0.02 g and 0.10 g cut-offs came from magnitude spread; please recheck them on a real wrist.
+3. Rhythm lock tolerance of 6 bpm against the arm rhythm and its double (`signal.rhythm_lock_tol_bpm`).
+4. Empatica E4 BVP polarity: the harness uses the signal as stored and expects pulse peaks upward. Please confirm for WESAD and PPG-DaLiA.
+
+### For Team 3 (Algorithm)
+1. Raised-but-calm still windows now feed the weekly drift check and the relearn, so a lasting change can be seen. Is that acceptable, given it could also learn a slow-building episode as normal?
+2. The 120-for-10-minutes rule counts when 90% of rated windows are at or above 120 (`safety.sustained_share_above`), so one noisy reading doesn't cancel it.
+3. Sudden-jump numbers (40 bpm within 60 s to at least 130, beat spread under 4%) are developer placeholders.
+4. The harness seeds each person's baseline from their own rest segment, because public recordings last hours, not weeks. Is that an acceptable shortcut for T4, or should T4 run only on the multi-day nurses' data?
+5. The ECG reference for T1 is a plain Pan-Tompkins-style detector written by the developers. Should we use NeuroKit2 or annotated beats instead?

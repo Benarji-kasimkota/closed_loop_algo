@@ -25,10 +25,11 @@ gets harder under a stressor (PIV, Miri 2020).
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 from .config import ActionConfig
-from .messages import CHECK_IN_OPTIONS, RED_FLAG_QUESTIONS
+from .messages import CHECK_IN_OPTIONS, LABEL_OPTIONS, RED_FLAG_QUESTIONS
 from .records import Action, Command, Level, SafetyFlag
 
 
@@ -40,9 +41,24 @@ class PacerState:
 
 
 class ActionLayer:
+    """v0.2 additions:
+      * gentle offers (Level 1) are capped at action.max_gentle_offers_per_week
+        (Team 3 11.3 and 12.4; disputed, the PI and Team 1 decide). Beyond the
+        cap a rise is logged only. Pacer starts at Level 2 are not capped.
+      * after a flagged episode ends, one optional label tap (Team 1 Phase B
+        day 2): sudden fear, dizzy or short of air, stress, exercise or
+        something else. These labels feed the per-person calibration path.
+      * a safety flag whose message_id is "log_only" is logged, not shown.
+    """
+
     def __init__(self, cfg: ActionConfig):
         self.cfg = cfg
         self.pacer = PacerState()
+        self.offers: deque = deque(maxlen=64)
+        self.offered_this_episode = False
+
+    def offers_this_week(self, now: float) -> int:
+        return sum(1 for t in self.offers if now - t < 7 * 86400.0)
 
     def pacer_params(self, breathing_rate: float | None) -> dict:
         c = self.cfg
@@ -64,9 +80,14 @@ class ActionLayer:
             out.append(Action(Command.PHONE_MESSAGE, {"message_id": "pacer_started", "urgent": False}))
             out.append(Action(Command.PHONE_CHECK_IN, {"message_id": "check_in", "options": list(CHECK_IN_OPTIONS)}))
         elif level == Level.RISING and previous == Level.NORMAL:
+            cap = c.max_gentle_offers_per_week
             if c.level1_silent or quiet_level1:
                 out.append(Action(Command.LOG_ONLY, {"event": "rising"}))
+            elif cap is not None and self.offers_this_week(now) >= cap:
+                out.append(Action(Command.LOG_ONLY, {"event": "rising", "reason": "weekly gentle-offer limit"}))
             else:
+                self.offers.append(now)
+                self.offered_this_episode = True
                 out.append(Action(Command.HAPTIC_TAP, {"gentle": True}))
                 out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing"}))
                 out.append(Action(Command.PHONE_CHECK_IN, {"message_id": "check_in", "options": list(CHECK_IN_OPTIONS)}))
@@ -76,6 +97,9 @@ class ActionLayer:
             if minutes >= c.pacer_min_minutes:
                 out.append(self._stop_pacer())
                 out.append(Action(Command.PHONE_MESSAGE, {"message_id": "post_episode", "minutes": round(minutes), "urgent": False}))
+        if level == Level.NORMAL and (previous == Level.HIGH or (previous == Level.RISING and self.offered_this_episode)):
+            out.append(self.label_tap())
+            self.offered_this_episode = False
 
         for flag in safety:
             if flag.rule == "red_flag_question":
@@ -85,9 +109,19 @@ class ActionLayer:
                     "questions": [{"key": k, "message_id": m} for k, m in RED_FLAG_QUESTIONS],
                     "one_at_a_time": True,
                 }))
+            elif flag.message_id == "log_only":
+                out.append(Action(Command.LOG_ONLY, {"event": flag.rule}))
             else:
                 out.append(Action(Command.PHONE_MESSAGE, {"message_id": flag.message_id, "urgent": flag.urgent, "rule": flag.rule}))
         return out
+
+    @staticmethod
+    def label_tap() -> Action:
+        return Action(Command.PHONE_LABEL_TAP, {"message_id": "label_tap", "options": [k for k, _ in LABEL_OPTIONS], "optional": True})
+
+    def stop_for_check_in(self) -> Action:
+        """Escalation step 1: the session has run its length; stop and check in."""
+        return self._stop_pacer()
 
     def tick(self, level: Level, now: float) -> list[Action]:
         """Stop a pacer that has run its minimum once the level is back to normal."""

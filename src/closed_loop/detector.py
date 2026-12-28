@@ -24,6 +24,23 @@ Gates, in order (Team 3 6.4): active motion -> not judged and starts the
 post-exercise lockout; lockout until HR is back within 1 z of baseline or 10
 minutes pass; poor quality -> not judged. HIGH also needs a still wrist.
 
+v0.2 (Team 1 Phase B day 2, Team 2 section 12):
+  * HRV enters only as deviation from the person's own baseline, in either
+    direction (detector.hrv_direction_free); no direction is a panic sign.
+  * "Surge in calm context": the score is weighted up at rest (still, awake)
+    and in the first third of the night (Nakamura 2013), by a placeholder
+    weight. The detector still judges only still or light windows.
+  * A trembling window cannot start Level 2 on its own: the sustained run must
+    last a further minute when it contains trembling (Team 2: tremor pushed
+    some peaks up by over 30 bpm).
+  * A poor-grade window is unknown and is never scored (Team 2).
+  * Output is "unexplained arousal" with a 0-1 confidence, never "panic"
+    (Team 1, failure 15). The confidence is a developer mapping of the score,
+    not a probability.
+  * A minute-level change-point check (CUSUM on movement-corrected HR) is
+    reported with each decision but does not change the level in v0.2; the
+    public-data tests will show how often it fires on look-alikes first.
+
 The detector never decides anything about medical safety. safety.py runs
 alongside it on every window and can override its message.
 """
@@ -50,6 +67,7 @@ class WindowRecord:
     score: float | None
     hr_elevation: float | None  # bpm above movement-expected HR
     support_z: dict = field(default_factory=dict)  # corroborating z values this window
+    trembling: bool = False
 
 
 @dataclass
@@ -71,6 +89,46 @@ class StepResult:
     score: float | None
     scored: bool
     reasons: list[str]
+    confidence: float | None = None
+    calm_context: str | None = None
+
+
+class ChangePoint:
+    """One-sided CUSUM on minute means of the movement-corrected HR z (Meuret 2011: minute level)."""
+
+    def __init__(self, minute_s: float, drift: float, threshold: float):
+        self.minute_s, self.k, self.h = minute_s, drift, threshold
+        self.bucket: list = []
+        self.bucket_start: float | None = None
+        self.s = 0.0
+        self.run_start: float | None = None
+        self.last_alarm: float | None = None
+
+    def push(self, t: float, z: float | None) -> float | None:
+        """Returns the estimated onset time when the CUSUM crosses its threshold."""
+        if self.bucket_start is None:
+            self.bucket_start = t
+        if z is not None:
+            self.bucket.append(z)
+        if t - self.bucket_start < self.minute_s:
+            return None
+        m = float(np.mean(self.bucket)) if self.bucket else None
+        start = self.bucket_start
+        self.bucket, self.bucket_start = [], t
+        if m is None:
+            return None
+        prev = self.s
+        self.s = max(0.0, self.s + m - self.k)
+        if prev == 0.0 and self.s > 0.0:
+            self.run_start = start
+        if self.s == 0.0:
+            self.run_start = None
+        if self.s >= self.h:
+            self.s = 0.0
+            self.last_alarm = self.run_start
+            self.run_start = None
+            return self.last_alarm
+        return None
 
 
 class Detector:
@@ -97,8 +155,8 @@ class Detector:
             reasons.append("post-exercise lockout")
             return self._unscored(f, prev, reasons)
 
-        if not f.hr_ok:
-            reasons.append("signal quality too low")
+        if not f.hr_ok or f.signal_grade == "poor":
+            reasons.append("signal quality too low: unknown")
             return self._unscored(f, prev, reasons)
 
         vals = [z[k] for k in SCORE_FEATURES if z.get(k) is not None]
@@ -107,8 +165,15 @@ class Detector:
             return self._unscored(f, prev, reasons)
         score = float(np.mean(vals))
         still = f.motion == MotionClass.STILL
+        context = None
+        if still and f.asleep and f.night_fraction is not None and f.night_fraction <= c.early_night_share:
+            context = "early_sleep"
+        elif still and not f.asleep:
+            context = "rest"
+        if context is not None and score > 0:
+            score *= c.calm_context_weight
         st.history.append(WindowRecord(now, True, still, score, hr_elevation,
-                                        {k: z[k] for k in CORROBORATING if z.get(k) is not None}))
+                                        {k: z[k] for k in CORROBORATING if z.get(k) is not None}, f.trembling))
         st.last_scored_t = now
 
         # ---- escalation ----
@@ -129,7 +194,10 @@ class Detector:
             self._set(Level.NORMAL, now)
             reasons.append("settled")
 
-        return StepResult(st.level, prev, score, True, reasons)
+        conf = float(1.0 / (1.0 + np.exp(-c.confidence_slope * (score - st.l1_threshold))))
+        if f.signal_grade == "fair":
+            conf *= 0.8  # a fair grade lowers confidence, never the level (developer choice)
+        return StepResult(st.level, prev, score, True, reasons, conf, context)
 
     # ------------------------------------------------------------------
     def _unscored(self, f: Features, prev: Level, reasons: list[str]) -> StepResult:
@@ -166,6 +234,8 @@ class Detector:
         if f.motion != MotionClass.STILL:
             return False
         need = int(np.ceil(c.l2_sustain_s / self.hop_s))
+        if c.trembling_peak_needs_next_minute and any(r.trembling for r in list(self.state.history)[-need:]):
+            need += int(np.ceil(60.0 / self.hop_s))
         recent = [r for r in self.state.history][-need:]
         if len(recent) < need or not all(r.scored and r.still and r.hr_elevation is not None and r.hr_elevation >= c.l2_hr_rise_bpm for r in recent):
             return False
@@ -188,6 +258,10 @@ class Detector:
             vals = [r.support_z[k] for r in recent if k in r.support_z]
             if len(vals) >= max(1, need // 2) and float(np.median(vals)) >= c.l2_corroborate_z:
                 support.append(k)
+        if c.hrv_direction_free and not c.l2_hrv_alone_corroborates and support == ["ln_rmssd"]:
+            # Team 1 Phase B day 2: HRV is the weakest separator and its direction is disputed,
+            # so a change in HRV alone does not confirm a fast surge.
+            support = []
         if not support:
             return False
         reasons.append(

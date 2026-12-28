@@ -42,13 +42,27 @@ class SignalConfig:
     waveform_window_pre_frac: float = 0.25
     waveform_window_post_frac: float = 0.5
     sweat_active_nl_min_cm2: float = 20.0
+    # v0.2: trembling and the 10 s signal grade (Team 2 Phase B day 2, Team 3 6.1)
+    tremor_band_hz: tuple[float, float] = (3.0, 8.0)
+    arm_swing_band_hz: tuple[float, float] = (0.5, 3.0)
+    tremor_min_share: float = 0.5
+    arm_swing_max_share: float = 0.3
+    grade_window_s: float = 10.0
+    grade_fair_motion_sd_g: float = 0.02
+    rhythm_lock_band_hz: tuple[float, float] = (0.5, 3.5)
+    rhythm_lock_min_share: float = 0.4
+    rhythm_lock_tol_bpm: float = 6.0
+    grade_poor_marked_frac: float = 0.10
+    grade_min_clean_s: float = 5.0
+    grade_min_template_corr: float = 0.5
+    grade_min_usable_subwindows: int = 3
 
 
 @dataclass(frozen=True)
 class QualityConfig:
-    ibi_min_ms: float = 300.0
+    ibi_min_ms: float = 270.0
     ibi_max_ms: float = 2000.0
-    neighbour_max_dev: float = 0.20
+    neighbour_max_dev: float = 0.30
     neighbour_count: int = 5
     template_min_corr: float = 0.90
     window_min_accept_frac: float = 0.80
@@ -66,6 +80,19 @@ class BaselineConfig:
     drift_alpha: float = 0.01
     rebaseline_days: float = 7.0
     exclude_after_stressed_s: float = 3600.0
+    # v0.2 rolling baseline (Team 3 11.2 and 12.3)
+    refresh_every_days: float = 1.0
+    min_nights_before_alerts: int = 7
+    drift_pause_days: float = 7.0
+    exclude_after_exercise_s: float = 5400.0
+    exclude_around_episode_s: float = 1800.0
+    hrv_avg_days: int = 7
+    hrv_min_good_nights: int = 3
+    hrv_typical_days: int = 60
+    hrv_change_cv_mult: float = 0.5
+    reference_days: float = 28.0
+    slow_rise_bpm: float = 3.0
+    slow_rise_weeks: int = 2
 
 
 @dataclass(frozen=True)
@@ -92,6 +119,16 @@ class DetectorConfig:
     unscored_reset_s: float = 300.0
     heat_context_suppresses_level1: bool = True
     heat_skin_temp_z: float = 2.0
+    # v0.2 (Team 1 Phase B day 2)
+    hrv_direction_free: bool = True
+    l2_hrv_alone_corroborates: bool = False
+    calm_context_weight: float = 1.2
+    early_night_share: float = 1 / 3
+    cp_minute_s: float = 60.0
+    cp_drift_z: float = 0.5
+    cp_threshold_z: float = 4.0
+    trembling_peak_needs_next_minute: bool = True
+    confidence_slope: float = 1.5
 
 
 @dataclass(frozen=True)
@@ -100,8 +137,22 @@ class SafetyConfig:
     safety_hr_min_beats: int = 10
     first_episode_alone: str = "get_help_now"  # or "first_episode_check"
     not_settling_s: float = 600.0
-    irregular_window_s: float = 120.0
-    irregular_beat_frac: float = 0.10
+    not_settling_firm_s: float = 1800.0
+    sustained_hr_bpm: float = 120.0
+    sustained_hr_s: float = 600.0
+    sustained_min_cover: float = 0.5
+    sustained_share_above: float = 0.9
+    jump_bpm: float = 40.0
+    jump_within_s: float = 60.0
+    jump_min_bpm: float = 130.0
+    jump_max_ibi_cv: float = 0.04
+    irregular_window_s: float = 1800.0
+    irregular_beat_frac: float = 0.15
+    irregular_min_readings: int = 10
+    irregular_reading_share: float = 0.8
+    trembling_confirm_s: float = 60.0
+    weak_pulse_drop: float = 0.4
+    weak_pulse_floor: float = 0.4
     sustained_load_weeks: int = 4
     sustained_load_frac: float = 0.10
 
@@ -115,6 +166,30 @@ class ActionConfig:
     pacer_target_bpm: float = 6.0
     pacer_step_bpm_per_min: float = 1.0
     level1_silent: bool = False
+    max_gentle_offers_per_week: int | None = 1
+    panic_history_pacer_mode: str = "step_down"
+    panic_history_level1_silent: bool = True
+
+
+@dataclass(frozen=True)
+class EscalationConfig:
+    """The emergency step the PI asked for on Dec 27 (Feasibility Report, Team 3 design).
+
+    Every number here is a placeholder for Teams 1 and 2 and a clinician, and
+    auto_call is also a legal question (Illinois bans automatic 9-1-1 dialers
+    with no two-way talk). It is off by default.
+    """
+
+    session_s: float = 300.0
+    prompt_timeout_s: float = 60.0
+    prompts_before_no_answer: int = 2
+    settle_toward_baseline_frac: float = 0.5
+    hard_sign_hr_bpm: float = 150.0
+    still_before_countdown_s: float = 60.0
+    countdown_s: float = 30.0
+    auto_call: bool = False
+    message_contact_on_no_answer: bool = True
+    check_in_only_awake: bool = True
 
 
 @dataclass(frozen=True)
@@ -125,6 +200,7 @@ class Config:
     detector: DetectorConfig = field(default_factory=DetectorConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     action: ActionConfig = field(default_factory=ActionConfig)
+    escalation: EscalationConfig = field(default_factory=EscalationConfig)
 
 
 T3 = "Team 3 review, section 6"
@@ -151,9 +227,9 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "signal.waveform_window_post_frac": ("needs-review", "Developer choice: beat-shape check ends this share of the beat interval after the peak, before the next pulse; tuned on synthetic pulses only"),
     "signal.waveform_atom_frac_of_ibi": ("needs-review", "Team 2 Day 2: a fixed 0.75 s template overlaps the next beat above 80 bpm; Team 3 now scales the template to the wearer's beat length. Share of the beat interval is a developer guess for Team 3"),
     # quality
-    "quality.ibi_min_ms": ("team-default", T3 + " 6.1 beat quality"),
+    "quality.ibi_min_ms": ("team-default", "Team 2 sensing doc section 12: accept intervals 0.27-2.0 s (30-220 bpm); was 300 ms in v0.1"),
     "quality.ibi_max_ms": ("team-default", T3 + " 6.1 beat quality"),
-    "quality.neighbour_max_dev": ("team-default", T3 + " 6.1 beat quality"),
+    "quality.neighbour_max_dev": ("needs-review", "Team 2 sensing doc section 12: a person-specific share starting near 30%, not a fixed 20% (Karlsson 2012); was 0.20 in v0.1"),
     "quality.neighbour_count": ("team-default", T3 + " 6.1 beat quality"),
     "quality.template_min_corr": ("team-default", T3 + " 6.1 beat quality"),
     "quality.window_min_accept_frac": ("team-default", T3 + " 6.1 window quality"),
@@ -195,9 +271,9 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "safety.hr_ceiling_still_bpm": ("needs-review", T3 + " 6.7 'hard ceiling', Team 3's own assumption"),
     "safety.safety_hr_min_beats": ("needs-review", "Developer guess: fewest detected pulses in a 60 s window before the safety heart rate is read; below it the sensor is likely off the skin"),
     "safety.first_episode_alone": ("needs-review", "Team 1 Day 2: whether a first-ever episode with no other red flag needs emergency care or a prompt medical check is a clinician's call; kept at emergency until then"),
-    "safety.not_settling_s": ("needs-review", T3 + " 6.7, from usual panic time course (Tunnell 2024; Team 1: peak ~10 min)"),
-    "safety.irregular_window_s": ("needs-review", T3 + " 6.7, Team 3's own assumption"),
-    "safety.irregular_beat_frac": ("needs-review", T3 + " 6.7, Team 3's own assumption; wrist PPG is not a validated rhythm test"),
+    "safety.not_settling_s": ("needs-review", "Feasibility Report: gentle advice at 10 min (Marshall-Berenz 2011: 58.5% of attacks under 10 min)"),
+    "safety.irregular_window_s": ("needs-review", "Feasibility Report: irregular readings for at least 30 min at rest, outside pacer sessions (Team 1 Day 4; Lubitz 2022). Replaces the unsourced 2 min"),
+    "safety.irregular_beat_frac": ("needs-review", "Developer guess: share of timing-only rejects that makes one 60 s reading count as irregular. Replaces the unsourced 10% rule"),
     "safety.sustained_load_weeks": ("needs-review", T3 + " 6.7 month-long load; Faresjo 2020 is group-level only"),
     "safety.sustained_load_frac": ("needs-review", "Developer guess for 'flagged-arousal time stays high'"),
     # action
@@ -207,6 +283,67 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "action.pacer_mode": ("needs-review", "Team 3 open question to Team 1: start near current rate and slow down? PIV pacer personalised 5-9 breaths/min (Miri 2020)"),
     "action.pacer_target_bpm": ("published", "You et al. 2021"),
     "action.pacer_step_bpm_per_min": ("developer", "Developer guess for step_down mode"),
+    "signal.tremor_band_hz": ("needs-review", "Team 2 sensing doc section 12 (Phase B day 2): 3-8 Hz trembling flag. Team 3 6.1 wrote 4-12 Hz; the two teams to agree"),
+    "signal.arm_swing_band_hz": ("team-default", "Team 3 6.1: walking is a slow regular swing of about 1-3 Hz"),
+    "signal.tremor_min_share": ("developer", "Developer guess: share of movement power in the trembling band before a window is called trembling; tune on lab data with a known tremor"),
+    "signal.arm_swing_max_share": ("developer", "Developer guess: a trembling window must have little arm-swing power, or it is movement"),
+    "signal.grade_window_s": ("team-default", "Team 2 sensing doc section 12 (Phase B day 2): grade every 10 s window"),
+    "signal.grade_fair_motion_sd_g": ("device", "Team 2 sensing doc section 12 (Phase B day 2): above a set movement level a window is fair at best; set from PPG-DaLiA sitting vs stairs"),
+    "signal.rhythm_lock_band_hz": ("team-default", "Team 2 sensing doc section 12 (Phase B day 2): arm rhythm in the heart-rate range 0.5-3.5 Hz (Bent 2020)"),
+    "signal.rhythm_lock_min_share": ("developer", "Developer guess: how dominant the arm rhythm must be before the lock check applies"),
+    "signal.rhythm_lock_tol_bpm": ("developer", "Developer guess: pulse estimate within this many bpm of the arm rhythm or its double counts as locked"),
+    "signal.grade_poor_marked_frac": ("team-default", "Team 2 sensing doc section 12 (Phase B day 2): more than about 1 in 10 beats marked -> poor"),
+    "signal.grade_min_clean_s": ("team-default", "Team 2 sensing doc section 12 (Phase B day 2): heart rate needs at least 5 s of clean beats"),
+    "signal.grade_min_template_corr": ("team-default", "Team 2 sensing doc section 12 (Phase B day 2): pulses below 0.5 quality rejected (TU/e 2017 abstract, not peer reviewed)"),
+    "signal.grade_min_usable_subwindows": ("developer", "Developer guess: a 60 s window reports heart rate only if at least 3 of its six 10 s parts are fair or good"),
+    "baseline.refresh_every_days": ("team-default", "Team 3 11.2 and 12.3: 28-day median updated each night"),
+    "baseline.min_nights_before_alerts": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: no gentle offers until 7 nights and 7 days (Alavi 2022)"),
+    "baseline.drift_pause_days": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: when the drift check fires, pause offers and relearn for 7 days"),
+    "baseline.exclude_after_exercise_s": ("team-default", "Team 3 6.4: HR only, no HRV, for about 90 min after exercise; also kept out of the baseline"),
+    "baseline.exclude_around_episode_s": ("developer", "Developer guess: calm windows within 30 min of a flagged episode stay out of the baseline (Team 3 12.3: flagged episodes left out)"),
+    "baseline.hrv_avg_days": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: lnRMSSD 7-day rolling average (AIS guide, Plews)"),
+    "baseline.hrv_min_good_nights": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: valid only with at least 3 good nights in 7"),
+    "baseline.hrv_typical_days": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: compared with a 60-day typical value"),
+    "baseline.hrv_change_cv_mult": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: change counts beyond 0.5 x the person's 60-day CV"),
+    "baseline.reference_days": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: fixed reference from the first month"),
+    "baseline.slow_rise_bpm": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3: a 3 bpm rise held for 2 weeks gives a weekly note, not an alert (Alavi 2022: daily 3 bpm too noisy)"),
+    "baseline.slow_rise_weeks": ("team-default", "Team 3 doc section 12 (Phase B day 2) 12.3"),
+    "detector.l2_hrv_alone_corroborates": ("developer", "Team 1 Phase B day 2 ranks HRV weakest with a disputed direction, so an HRV change alone does not confirm Level 2; needs Team 1 review"),
+    "detector.hrv_direction_free": ("team-default", "Team 1 doc, Phase B day 2: don't hard-code an HRV direction; use HRV only as deviation from the person's baseline"),
+    "detector.calm_context_weight": ("needs-review", "Team 1 doc, Phase B day 2: weight up a surge at rest, while relaxing and in the first third of sleep; the weight is a developer guess"),
+    "detector.early_night_share": ("team-default", "Team 1 doc, Phase B day 2: most night attacks in the first third of the night (Nakamura 2013)"),
+    "detector.cp_minute_s": ("team-default", "Team 1 doc, Phase B day 2: work at minute resolution (Meuret 2011)"),
+    "detector.cp_drift_z": ("developer", "Developer guess: CUSUM allowance in z units"),
+    "detector.cp_threshold_z": ("developer", "Developer guess: CUSUM alarm level in z units; report-only in v0.2"),
+    "detector.trembling_peak_needs_next_minute": ("team-default", "Team 2 sensing doc section 12 (Phase B day 2): don't trust a peak HR from trembling windows unless the next minute agrees"),
+    "detector.confidence_slope": ("developer", "Developer choice: logistic slope turning the stress score into the 0-1 confidence that goes with 'unexplained arousal'"),
+    "safety.not_settling_firm_s": ("needs-review", "Feasibility Report safety table: firmer advice at about 30 min (Marshall-Berenz 2011: 4.9% of attacks last 30-60 min)"),
+    "safety.sustained_hr_bpm": ("needs-review", "Feasibility Report: 120 bpm while still for 10 min, an advice step, not an emergency (Apple high heart rate alert)"),
+    "safety.sustained_hr_s": ("needs-review", "Feasibility Report: 10 minutes"),
+    "safety.sustained_share_above": ("needs-review", "developer choice: 90% of rated windows at or above the rate count as 'for 10 minutes', so one noisy reading does not cancel the advice"),
+    "safety.sustained_min_cover": ("needs-review", "Developer guess: share of the 10 min that must have a heart-rate reading (Team 3 T7: rules must still fire with lost windows)"),
+    "safety.jump_bpm": ("needs-review", "Feasibility Report: sudden step to a high steady rate (PSVT); a cardiologist to set the numbers"),
+    "safety.jump_within_s": ("needs-review", "Feasibility Report: within a few beats; 60 s is the shortest step the 60 s windows can see"),
+    "safety.jump_min_bpm": ("needs-review", "Feasibility Report: PSVT runs at 120-230 bpm (Johns Hopkins); cardiologist to set"),
+    "safety.jump_max_ibi_cv": ("needs-review", "Developer guess for 'very steady rate'; cardiologist to set"),
+    "safety.irregular_min_readings": ("needs-review", "Feasibility Report: repeated readings over at least 30 min (Lubitz 2022; Perez 2019 repeated readings 84% vs 71% for one)"),
+    "safety.irregular_reading_share": ("needs-review", "Developer guess: share of 60 s readings that must look irregular across the 30 min"),
+    "safety.trembling_confirm_s": ("needs-review", "Team 2 sensing doc section 12 (Phase B day 2): a peak heart rate from a trembling window counts only if the next minute agrees"),
+    "safety.weak_pulse_drop": ("needs-review", "Team 3 6.1: log a sudden fall in accepted beats while still, never treat it as normal; size is a developer guess"),
+    "safety.weak_pulse_floor": ("needs-review", "Developer guess, as above"),
+    "action.max_gentle_offers_per_week": ("needs-review", "Team 3 11.3 and 12.4: at most one gentle offer a week (disputed: Sense2Stop used one a day); Team 1 and the PI decide; None turns the cap off for testing"),
+    "action.panic_history_pacer_mode": ("team-default", "Team 3 6.5: step-down pacer by default for people with a panic disorder history"),
+    "action.panic_history_level1_silent": ("team-default", "Team 3 6.5: silent Level 1 by default for people with a panic disorder history (Ehlers 1988)"),
+    "escalation.session_s": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): pacer session length before the check-in; from the pacer settings (5 min)"),
+    "escalation.prompt_timeout_s": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): placeholder wait for an answer to each prompt"),
+    "escalation.prompts_before_no_answer": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): 'did not answer two prompts'"),
+    "escalation.settle_toward_baseline_frac": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): settled = says yes, backed by HR moving back toward baseline (Team 2); share of the rise that must be gone is a developer guess"),
+    "escalation.hard_sign_hr_bpm": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): hard sign, at least 150 bpm at rest (Team 1)"),
+    "escalation.still_before_countdown_s": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): about a minute without movement (Apple fall detection waits about a minute)"),
+    "escalation.countdown_s": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): loud 30 s countdown with a cancel button"),
+    "escalation.auto_call": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): legal question (Illinois bans automatic dialers with no two-way talk); the parts list says apps cannot call 9-1-1 themselves. Off by default"),
+    "escalation.message_contact_on_no_answer": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): without a hard sign, message the trusted contact and keep prompting; needs the wearer's consent at setup"),
+    "escalation.check_in_only_awake": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): the check-in runs only while awake and while HR is still high (Team 3 assumption)"),
     "action.level1_silent": ("needs-review", "Team 1: alerts can raise anxiety (Ehlers 1988); should Level 1 default to silent logging?"),
 }
 

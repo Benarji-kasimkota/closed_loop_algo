@@ -123,13 +123,63 @@ On synthetic pulses the old fixed template passed 6% of beats at 120 bpm; the ne
 
 Still to do from Team 3's updated protocol (next round, not in this change): the 120 bpm for 10 minutes line and the sudden-jump rule beside the 150 bpm ceiling; a firmer medical-help step at about 30 minutes; irregular beats judged over repeated windows and paused while the pacer runs; heart-rate-only scoring for about 90 minutes after exercise; step-down pacer and silent Level 1 by default for people with a panic disorder history; logging a sudden fall in accepted beats; telling trembling from walking; dropping readings while the vibration motor runs; accelerometer at 25 Hz or more.
 
-## 5. What is not in this draft
+## 5. Model v0.2 (Dec 28, Phase C round 1)
 
-- No real data, no dataset loaders. All tests use synthetic signals or synthetic feature streams.
-- No trained weights, no tuned thresholds.
-- No firmware, phone app or radio code. Actions are returned as commands for an app to carry out.
-- No claim of accuracy. The test plan with sample sizes belongs to the researchers' Day 3 discussion (`docs/TESTING.md`).
+Built from the Feasibility Report and the Phase B day 1 and day 2 findings. Every new number is a configurable placeholder with its source in `config.PROVENANCE`; every safety and emergency number is marked needs-review.
 
-## 6. Open questions
+### 5.1 Signal grade (Team 2 sensing doc, section 12)
+- Each 60 s window is graded in 10 s parts: good, fair or poor (`dsp/grade.py`). A part is poor when the pulse rate matches the arm rhythm (sensor sliding), when more than 1 in 10 beats is marked, when it has under 5 s of clean beats, or when the pulse shape doesn't match the wearer's own recent clean pulses. Above the movement level a part is fair at best.
+- A poor window is unknown: never scored as calm or as an attack, and never added to the baseline.
+- HR comes only from clean beats in usable parts. HRV needs the whole 60 s, at least 80% clean beats and no movement-limited part, or it reads unknown. Breathing rate is used only on a still wrist with a good grade.
+- Beat intervals accepted from 0.27 to 2.0 s; neighbour limit 30% (person-specific later).
+- Trembling (3 to 8 Hz, little slow movement) is marked, not rejected. A trembling window counts as still for the safety rules but can't trip the 150 bpm ceiling alone: a still reading a minute earlier must agree. Level 2 needs one extra minute when the run holds trembling.
+- The motion gate now uses the spread of the whole acceleration vector, not its magnitude. The magnitude barely moves when the wrist shakes or turns sideways, so v0.1 could call a trembling wrist still.
+
+### 5.2 Safety advice (Phase A; `safety.py`)
+- 120 bpm or more at rest for 10 minutes: calm advice to check in with a doctor (not urgent).
+- Not settling: gentle advice at 10 minutes, firmer medical-help advice at 30 minutes.
+- Irregular beats: at least 30 minutes at rest, judged on 60 s readings that don't overlap, paused while the pacer runs. Replaces the 10%/2 min rule, which the teams found unsupported.
+- Sudden steady jump of 40 bpm within a minute to 130 or more at rest: asks the red-flag questions.
+- The 150 bpm ceiling is unchanged apart from the trembling check.
+
+### 5.3 Emergency step (bennu, Dec 27; Teams 1 and 2; `escalation.py`)
+1. When a breathing session ends and arousal is still flagged, the watch asks once (one large tap or a wrist turn, slow vibration). Settled means the person says better and HR has come at least half way back to baseline.
+2. Answered "not better": a second session, an offer to message the trusted contact (only with their consent at setup) and the call button, shown from here on, for medical emergencies. Every press is logged.
+3. Two prompts unanswered with no hard sign: the trusted contact gets a message with location, HR with its grade, and "did not answer two prompts". Prompts continue. The watch never says "unconscious".
+4. Unanswered plus a hard sign (150 or more at rest, or the pulse lost while the watch is on the wrist) after about a minute without moving: a loud 30 s countdown with a cancel button.
+5. At the end of the countdown: with `escalation.auto_call` off (the default), the call button is shown loudly and the contact is told; with it on, the phone calls emergency services and the contact. Auto call stays off until the legal question (Illinois bans automatic dialers without two-way talk) and the clinician review are done.
+- Prompts happen only while awake; asleep, they stop and the safety rules keep running.
+
+### 5.4 Rolling baseline (Team 3 section 12.3; `baseline.py`, `trends.py`)
+- Gentle offers start only after 7 days and 7 nights of usable data.
+- Refreshed nightly over the last 28 days (median and spread per time-of-day bin, plus sleep).
+- Left out: exercise and the 90 minutes after it, the 30 minutes before a flagged episode, pacer sessions, days marked ill.
+- HR only, no HRV, for 90 minutes after exercise.
+- Weekly drift check (Kernel Landmarks test). On drift: that week is held out, offers pause for 7 days, and the next 7 days become the new baseline. Raised but calm still windows are seen by the drift check, so a lasting change can't keep Level 1 on forever.
+- Weekly notes, never alerts: resting HR 3 bpm above the first month for 2 weeks; HRV (7-day average, 3 good nights needed) outside 0.5 times its 60-day spread.
+
+### 5.5 Detector output (Team 1 Phase B day 2; `detector.py`)
+- Output is "unexplained arousal" with a confidence from 0 to 1, never "panic". The confidence is a mapping of the score, not a probability.
+- HRV is used as a change from the person's own baseline in either direction. HRV alone can't confirm Level 2 (weakest signal, disputed direction).
+- A surge in a calm context (still and awake, or the first third of the night) is weighted up.
+- A minute-level change-point check is reported with each decision but doesn't change the level yet.
+- After a flagged episode, one optional tap: sudden fear, dizzy or short of air, stress, exercise, something else. Labels feed the per-person model later.
+
+### 5.6 Actions
+- At most one gentle offer a week by default (`action.max_gentle_offers_per_week`, disputed: some apps use one a day).
+- With a panic disorder history: step-down pacer and silent Level 1 by default.
+
+### 5.7 Public-data harness (`src/closed_loop/harness/`, `tools/run_public_tests.py`)
+See `docs/TESTING.md`.
+
+## 6. What is not in this draft
+
+- No real data in the repo. The harness loads public datasets that you download yourself.
+- No trained weights, no tuned thresholds. No learned model until it passes on a second device (Team 2).
+- No Brockmeier waveform variant yet: the paper file hasn't been shared, and Team 3 keeps it only if it beats an open-source detector (T1).
+- No firmware, phone app or radio code. Actions are returned as commands for an app to carry out, including the emergency commands.
+- No claim of accuracy. A public-data pass means ready for the pilot, not that the device detects panic.
+
+## 7. Open questions
 
 See `docs/OPEN_QUESTIONS.md`.

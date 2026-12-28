@@ -46,6 +46,9 @@ class SensorWindow:
     sweat: SweatReading | None = None
     asleep: bool = False
     hour_of_day: float | None = None  # local time; defaults from t_end if None
+    motor_on: np.ndarray | None = None  # bool per accelerometer sample: haptic motor running (Team 3 6.1)
+    on_wrist: bool | None = None  # skin-contact sensor, if the device has one; None = unknown
+    night_fraction: float | None = None  # 0 at sleep onset, 1 at wake; None when awake or unknown
 
 
 @dataclass
@@ -71,6 +74,15 @@ class Features:
     hr_ok: bool = False
     asleep: bool = False
     hour_of_day: float = 0.0
+    # v0.2
+    trembling: bool = False  # 3-8 Hz shake with no arm swing; counted as still for the safety rules
+    signal_grade: str = "unknown"  # good / fair / poor for the 60 s window (worst usable 10 s part)
+    grades: tuple = ()  # one grade per 10 s part (Team 2 Phase B day 2)
+    rhythm_locked: bool = False  # pulse estimate sits on the arm-movement rhythm
+    ibi_cv: float | None = None  # beat-interval coefficient of variation (steadiness)
+    on_wrist: bool | None = None
+    night_fraction: float | None = None
+    hrv_blocked_reason: str | None = None
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__dataclass_fields__}
@@ -80,6 +92,8 @@ class Features:
 class UserProfile:
     known_heart_disease: bool = False
     confirmed_episodes: int = 0  # 0 means any HIGH episode may be a first-ever one
+    panic_disorder_history: bool = False  # set at setup; changes pacer and Level 1 defaults (Team 3 6.5)
+    trusted_contact_consented: bool = False  # the wearer named a contact and agreed to automatic messages
 
 
 class Command(str, Enum):
@@ -91,6 +105,15 @@ class Command(str, Enum):
     PHONE_RED_FLAG_QUESTION = "phone_red_flag_question"
     PHONE_MESSAGE = "phone_message"
     LOG_ONLY = "log_only"
+    # v0.2 escalation (Feasibility Report emergency step) and labels (Team 1 Phase B day 2)
+    PHONE_LABEL_TAP = "phone_label_tap"
+    OFFER_SECOND_SESSION = "offer_second_session"
+    OFFER_CONTACT_MESSAGE = "offer_contact_message"
+    SHOW_CALL_BUTTON = "show_call_button"
+    MESSAGE_TRUSTED_CONTACT = "message_trusted_contact"
+    START_COUNTDOWN = "start_countdown"
+    STOP_COUNTDOWN = "stop_countdown"
+    CALL_EMERGENCY = "call_emergency"
 
 
 @dataclass
@@ -115,3 +138,9 @@ class Decision:
     actions: list[Action] = field(default_factory=list)
     safety: list[SafetyFlag] = field(default_factory=list)
     scored: bool = False  # False when gated out (motion, quality, lockout, no baseline)
+    # v0.2 (Team 1 Phase B day 2): the output is "unexplained arousal" with a confidence, never "panic"
+    output: str | None = None  # "unexplained_arousal" when level >= RISING, else None
+    confidence: float | None = None  # 0-1, developer mapping of the stress score; not a probability of panic
+    signal_grade: str = "unknown"
+    calm_context: str | None = None  # "rest", "early_sleep" or None
+    change_point_t: float | None = None  # minute-level change point, report-only in v0.2

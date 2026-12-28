@@ -4,7 +4,7 @@ Detection-and-action algorithm for a wrist wearable that notices rising stress a
 
 This repository belongs to the stress-wearable research lab. The model is drafted by the developer team from the research teams' findings and is reviewed and tested by researchers and developers together.
 
-**Status: research draft v0.1. Not a medical device. Tested on synthetic data only.** Every threshold is a starting point, and every safety number is a placeholder that a clinician must review.
+**Status: research draft v0.2. Not a medical device. Tested on synthetic data only; a public-data test harness is included but has not been run on the real datasets yet.** Every threshold is a starting point, and every safety number is a placeholder that a clinician must review.
 
 ## Layout
 
@@ -12,24 +12,29 @@ This repository belongs to the stress-wearable research lab. The model is drafte
 src/closed_loop/
   config.py          every parameter, with its status and source (PROVENANCE)
   records.py         data records passed between layers
-  dsp/               filters, PPG beats, motion, beat quality, beat-shape template, breathing, EDA
+  dsp/               filters, PPG beats, motion and trembling, beat quality, signal grade, beat-shape template, breathing, EDA
   features.py        one feature record per 60 s window
   baseline.py        the wearer's own calm baseline by time of day; z scores
   drift.py           Kernel Landmarks two-sample test for weekly baseline drift
   expected_state.py  heart rate explained by movement ("additional heart rate")
   detector.py        levels 0 / 1 / 2 with hysteresis and gates
   safety.py          heart-first safety rules that run on every window
+  escalation.py      the emergency step after a breathing session (check-in, contact, call button, countdown)
+  trends.py          weekly notes on slow resting HR and HRV changes (never alerts)
   actions.py         haptic tap and breathing pacer
   messages.py        every word the wearer sees
   classifier.py      stub for a personal model trained on the wearer's answers
   pipeline.py        ClosedLoop: wires it all together
+  harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests
+tools/
+  run_public_tests.py  runs the harness on datasets you downloaded
+  parameter_table.py   writes docs/PARAMETERS.md
 docs/
   DESIGN.md          design spec, each choice traced to a team finding or paper
   PARAMETERS.md      generated table of every parameter
   OPEN_QUESTIONS.md  questions for the research teams
   TESTING.md         what the tests cover and what the real test plan needs
 tests/               pytest suite on synthetic signals and feature streams
-tools/               parameter_table.py regenerates docs/PARAMETERS.md
 ```
 
 ## Run the tests
