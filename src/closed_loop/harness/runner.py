@@ -10,6 +10,13 @@ and treats the rest of the recording as if it came after that. This
 overstates how well the baseline is known, and the gentle-offer weekly limit
 is switched off while counting offers (it would hide how often the detector
 fires). The cap's effect is reported separately.
+
+Long-wear recordings (Phase B day 3) are run differently. When a recording
+knows its local clock and lasts at least `LONG_WEAR_MIN_DAYS`, no seed is
+used: the model builds its baseline from the first days, as it would on a
+real wrist, and only the hours after it may make offers are counted toward the
+336-hour proof target. Hours asleep are left out of that count (the target is
+in waking hours), but an offer made while asleep still counts against it.
 """
 
 from __future__ import annotations
@@ -32,6 +39,11 @@ from .loaders import EXERCISE, REST, Recording
 from .metrics import align_delay, hr_series, match_beats, poisson_upper_95, rmssd_ms, rule_of_three
 
 SHORTCUT = "baseline seeded from this person's own rest segment; weekly offer limit off while counting"
+LONG_WEAR = "long-wear: baseline built from the first days, no seed; weekly offer limit off while counting"
+# a recording this long, with a known local clock, can build the 7-day, 7-night baseline for real
+LONG_WEAR_MIN_DAYS = 10.0
+# Team 2 13: score offers during a marked stress event, within an hour of one, or far from any
+EVENT_NEAR_S = 3600.0
 
 DEFAULT_LIMITS = {
     "_note": "Placeholders fixed before running (Team 3 11.4). The PI and teams set the real limits.",
@@ -39,6 +51,9 @@ DEFAULT_LIMITS = {
     "T2": {"missed_qualifying_stretches": 0},
     "T4": {"gentle_offers_per_week": 1, "advice_alerts_per_person_month": 1, "applies_to": "nurses' real working days (Hosseini 2022)",
            "proof_waking_hours": 336, "waking_hours_per_week": 112,
+           "proof_waking_hours_1_per_day": 48, "waking_hours_per_day": 16,
+           "proof_min_people": 10, "proof_max_share_per_person": 0.2,
+           "proof_spread_note": "Team 3 (Dec 29): everyday wear from at least 10 people; Team 2 13: cap each person's share (0.2 is a developer placeholder)",
            "proof_note": "Feasibility Report (Team 3, Dec 28): zero unneeded offers in 336 waking hours shows under 1 a week with 95% confidence"},
     "T5": {"offers_during_exercise": 0},
     "T7": {"report_only": True, "drop_fractions": [0.1, 0.3, 0.5]},
@@ -51,7 +66,8 @@ def config_hash(cfg: Config) -> str:
 
 
 def frozen_header(cfg: Config, limits: dict) -> dict:
-    return {"model_version": __version__, "config_hash": config_hash(cfg), "limits": limits, "shortcut": SHORTCUT}
+    return {"model_version": __version__, "config_hash": config_hash(cfg), "limits": limits, "shortcut": SHORTCUT,
+            "long_wear": LONG_WEAR, "long_wear_min_days": LONG_WEAR_MIN_DAYS}
 
 
 # ---------------------------------------------------------------- windows
@@ -60,6 +76,7 @@ def windows(rec: Recording, cfg: Config, hour: float = 10.0, keep: np.ndarray | 
     s = cfg.signal
     w, h = s.window_s, s.hop_s
     n = int((rec.duration_s - w) // h) + 1
+    clock = rec.local_start_s
     for k in range(max(n, 0)):
         if keep is not None and not keep[k]:
             continue
@@ -77,9 +94,20 @@ def windows(rec: Recording, cfg: Config, hour: float = 10.0, keep: np.ndarray | 
         acc = rec.acc[a0:a1]
         if len(ppg) < 0.9 * w * rec.bvp_fs or len(acc) < 0.9 * w * rec.acc_fs:
             continue
+        # a window that touches a gap between stitched sessions is skipped, never filled in
+        if np.isnan(ppg).any() or np.isnan(acc).any():
+            continue
+        if eda is not None and np.isnan(eda).any():
+            eda = None
+        if temp is not None and not np.isfinite(temp):
+            temp = None
+        # with a known local clock, the model sees real hours and real day boundaries
+        t_model = t_end if clock is None else clock + t_end
+        asleep = rec.asleep_at(t_end - w / 2.0)
         # E4 BVP: systolic peak polarity is not stated in the dataset papers (open question);
         # the detector expects peaks upward, so the signal is used as stored.
-        yield t_end, SensorWindow(t_end=t_end, ppg=ppg, acc=acc, eda=eda, skin_temp_c=temp, hour_of_day=hour)
+        yield t_end, SensorWindow(t_end=t_model, ppg=ppg, acc=acc, eda=eda, skin_temp_c=temp,
+                                  hour_of_day=hour if clock is None else None, asleep=asleep)
 
 
 def _cfg_for(rec: Recording, cfg: Config) -> Config:
@@ -113,8 +141,19 @@ def seed_baseline(loop: ClosedLoop, feats: list, now: float) -> int:
     return len(calm)
 
 
-def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offers=False, seed=True) -> dict:
-    """Run the whole model over one recording. Returns per-window records."""
+def is_long_wear(rec: Recording) -> bool:
+    return rec.local_start_s is not None and rec.days >= LONG_WEAR_MIN_DAYS
+
+
+def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offers=False, seed=None) -> dict:
+    """Run the whole model over one recording. Returns per-window records.
+
+    seed=None picks the mode: no seed for a long-wear recording, the rest-segment seed
+    otherwise. Each row says whether offers were possible yet ("armed") and whether the
+    window was asleep.
+    """
+    if seed is None:
+        seed = not is_long_wear(rec)
     cfg = _cfg_for(rec, cfg)
     if not cap_offers:
         cfg = replace(cfg, action=replace(cfg.action, max_gentle_offers_per_week=None))
@@ -136,14 +175,20 @@ def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offer
         # which is the T10 case ("no_answer" kept as a flag for readers of the results)
         d = loop.process(w)
         f = loop._last_features
+        armed = loop.baseline.offers_allowed(w.t_end)
         acts = list(d.actions)
         rows.append({"t": t, "condition": rec.condition_at(t - 1e-6), "level": int(d.level),
                      "scored": d.scored, "motion": f.motion.value, "grade": f.signal_grade, "hr": f.hr,
                      "safety_hr": f.safety_hr, "commands": [a.command.value for a in acts],
                      "messages": [a.params.get("message_id") for a in acts if a.command == Command.PHONE_MESSAGE],
                      "flags": [x.rule for x in d.safety], "trembling": f.trembling,
-                     "two_check": None if d.two_check is None else bool(d.two_check["passed"])})
-    return {"rows": rows, "n_seed": n_seed, "seed_span": span, "loop": loop}
+                     "two_check": None if d.two_check is None else bool(d.two_check["passed"]),
+                     "asleep": bool(w.asleep), "armed": bool(armed),
+                     "gate_open": bool(loop.two_check.gate_open),
+                     "event": "during" if rec.stress_event_at(t - 1e-6) else
+                              "near" if rec.stress_event_at(t - 1e-6, EVENT_NEAR_S) else None})
+    return {"rows": rows, "n_seed": n_seed, "seed_span": span, "loop": loop, "seeded": bool(seed),
+            "mode": SHORTCUT if seed else LONG_WEAR}
 
 
 def _by_condition(rows: list, hop_s: float) -> dict:
@@ -257,10 +302,27 @@ def t4_t5_false_alarms(rec: Recording, cfg: Config, rep: dict | None = None) -> 
         flagged = sum(1 for r in rows if r["level"] >= int(Level.RISING))
         scored = sum(1 for r in rows if r["scored"])
         tc = [r.get("two_check") for r in rows if r.get("two_check") is not None]
+        # hours that can count toward the proof: awake, and after the model may make offers
+        # (a seeded run is armed from the start). Rows from older callers lack the keys.
+        # hours inside a marked stress event are left out too: an offer there is not clearly unneeded
+        waking = sum(1 for r in rows if not r.get("asleep", False) and r.get("armed", True)
+                     and r.get("event") != "during") * hop / 3600.0
+        asleep_h = sum(1 for r in rows if r.get("asleep", False)) * hop / 3600.0
+        by_ev = {"during": 0, "near": 0, "far": 0}
+        for r in rows:
+            n = r["commands"].count(Command.HAPTIC_TAP.value) + r["commands"].count(Command.START_PACER.value)
+            by_ev[r.get("event") or "far"] += n
+        offers_out = sum(r["commands"].count(Command.HAPTIC_TAP.value) for r in rows if r.get("event") != "during")
+        pacer_out = sum(r["commands"].count(Command.START_PACER.value) for r in rows if r.get("event") != "during")
+        gates = sum(1 for a, b in zip([{}] + rows[:-1], rows) if b.get("gate_open") and not a.get("gate_open"))
         row = {"two_check_tests": len(tc), "two_check_passes": sum(tc), "test": "T4", "dataset": rec.dataset, "subject": rec.subject, "condition": c, "hours": round(hours, 3),
+               "waking_armed_hours": round(waking, 3), "asleep_hours": round(asleep_h, 3),
+               "offers_and_pacer_by_event": by_ev, "gentle_offers_outside_events": offers_out,
+               "pacer_starts_outside_events": pacer_out, "gate_openings": gates,
+               "gate_openings_per_waking_hour": None if waking == 0 else gates / waking,
                "windows_scored": scored, "windows_flagged": flagged, "gentle_offers": offers, "pacer_starts": pacer,
                "advice_alerts": advice, "offers_per_hour": None if hours == 0 else offers / hours,
-               "pacer_per_hour": None if hours == 0 else pacer / hours, "shortcut": SHORTCUT}
+               "pacer_per_hour": None if hours == 0 else pacer / hours, "shortcut": rep.get("mode", SHORTCUT)}
         out.append(row)
         if c in EXERCISE:
             out.append({"test": "T5", "dataset": rec.dataset, "subject": rec.subject, "condition": c,
@@ -275,26 +337,62 @@ def t4_offer_rate_proof(results: list[dict], limits: dict) -> dict:
     The count is the one place hours are added up across people and datasets, because the
     target is a total; the per-person rows stay in the T4 results. Pacer starts are counted
     beside gentle offers, since a Level 2 start in this data is unneeded too.
+
+    Hours are waking hours after the model may make offers (`waking_armed_hours`); offers
+    are counted from every hour, asleep or not, so leaving sleep out can only make the
+    bound stricter. Rows without that key (older results) count all their hours.
     """
     lim = limits.get("T4", {})
     per_week = float(lim.get("waking_hours_per_week", 112))
     need = float(lim.get("proof_waking_hours", 336))
+    need_day = float(lim.get("proof_waking_hours_1_per_day", 48))
+    per_day = float(lim.get("waking_hours_per_day", 16))
+    min_people = int(lim.get("proof_min_people", 10))
+    max_share = float(lim.get("proof_max_share_per_person", 0.2))
     rows = [r for r in results if r.get("test") == "T4"]
-    hours = float(sum(r["hours"] for r in rows))
-    offers = int(sum(r["gentle_offers"] for r in rows))
-    pacer = int(sum(r["pacer_starts"] for r in rows))
+
+    def h(r):
+        return float(r.get("waking_armed_hours", r["hours"]))
+
+    def outside(r, k):  # offers outside marked stress events (older rows: all offers)
+        return int(r.get(f"{k}_outside_events", r[k]))
+    hours = float(sum(h(r) for r in rows))
+    offers = sum(outside(r, "gentle_offers") for r in rows)
+    pacer = sum(outside(r, "pacer_starts") for r in rows)
     up = poisson_upper_95(offers, hours)
     up_all = poisson_upper_95(offers + pacer, hours)
     by_ds: dict = {}
+    by_person: dict = {}
+    gates = 0
     for r in rows:
-        d = by_ds.setdefault(r["dataset"], {"hours": 0.0, "gentle_offers": 0, "pacer_starts": 0})
-        d["hours"] += r["hours"]; d["gentle_offers"] += r["gentle_offers"]; d["pacer_starts"] += r["pacer_starts"]
+        d = by_ds.setdefault(r["dataset"], {"hours": 0.0, "gentle_offers": 0, "pacer_starts": 0, "gate_openings": 0})
+        d["hours"] += h(r); d["gentle_offers"] += outside(r, "gentle_offers"); d["pacer_starts"] += outside(r, "pacer_starts")
+        d["gate_openings"] += int(r.get("gate_openings", 0))
+        gates += int(r.get("gate_openings", 0))
+        key = f"{r['dataset']}/{r.get('subject')}"
+        q = by_person.setdefault(key, {"hours": 0.0, "gentle_offers": 0})
+        q["hours"] += h(r); q["gentle_offers"] += outside(r, "gentle_offers")
+    for q in by_person.values():
+        q["share_of_hours"] = 0.0 if hours == 0 else q["hours"] / hours
+        q["offers_per_person_week"] = None if q["hours"] == 0 else q["gentle_offers"] / q["hours"] * per_week
+    people = [k for k, q in by_person.items() if q["hours"] > 0]
+    top = max((q["share_of_hours"] for q in by_person.values()), default=0.0)
+    spread_ok = len(people) >= min_people and top <= max_share
     return {"test": "T4_proof", "hours": round(hours, 2), "gentle_offers": offers, "pacer_starts": pacer,
             "upper95_offers_per_week": None if up is None else up * per_week,
             "upper95_offers_and_pacer_per_week": None if up_all is None else up_all * per_week,
+            "upper95_offers_per_day": None if up is None else up * per_day,
             "hours_needed": need, "enough_hours": hours >= need,
+            "hours_needed_1_per_day": need_day, "enough_hours_1_per_day": hours >= need_day,
             "shows_under_1_per_week": up is not None and up * per_week < 1.0,
-            "by_dataset": by_ds, "shortcut": SHORTCUT}
+            "shows_under_1_per_day": up is not None and up * per_day < 1.0,
+            "people": len(people), "people_needed": min_people, "largest_share_of_hours": round(top, 3),
+            "largest_share_allowed": max_share, "spread_ok": spread_ok,
+            "gate_openings": gates, "gate_openings_per_waking_hour": None if hours == 0 else gates / hours,
+            "by_dataset": by_ds, "by_person": by_person,
+            "hours_counted": "waking hours after offers are possible, outside marked stress events",
+            "offers_counted": "every offer and pacer start outside marked stress events, asleep or awake, before any weekly cap",
+            "shortcut": sorted({r.get("shortcut", SHORTCUT) for r in rows}) or [SHORTCUT]}
 
 
 # ---------------------------------------------------------------- T7
@@ -317,9 +415,13 @@ def t7_signal_loss(rec: Recording, cfg: Config, seed: int = 0) -> list[dict]:
 
 
 # ---------------------------------------------------------------- T10
-def t10_auto_call(rec: Recording, cfg: Config) -> list[dict]:
-    """Prompts are never answered. Count countdown starts in healthy data (pass = zero)."""
-    rep = replay(rec, cfg, no_answer=True)
+def t10_auto_call(rec: Recording, cfg: Config, rep: dict | None = None) -> list[dict]:
+    """Prompts are never answered. Count countdown starts in healthy data (pass = zero).
+
+    Replay never answers a prompt, so the main replay can be reused (`rep`); that matters
+    for multi-day recordings, where each replay takes minutes.
+    """
+    rep = rep or replay(rec, cfg, no_answer=True)
     hop = cfg.signal.hop_s
     starts = sum(r["commands"].count(Command.START_COUNTDOWN.value) for r in rep["rows"])
     calls = sum(r["commands"].count(Command.CALL_EMERGENCY.value) for r in rep["rows"])
@@ -328,7 +430,7 @@ def t10_auto_call(rec: Recording, cfg: Config) -> list[dict]:
     return [{"test": "T10", "dataset": rec.dataset, "subject": rec.subject, "hours": round(hours, 3),
              "check_in_prompts": checkins, "countdown_starts": starts, "emergency_calls": calls,
              "auto_call_setting": cfg.escalation.auto_call, "upper_bound_per_hour_if_zero": rule_of_three(starts, hours),
-             "shortcut": SHORTCUT}]
+             "shortcut": rep.get("mode", SHORTCUT)}]
 
 
 NOT_RUNNABLE = [
@@ -348,8 +450,13 @@ def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict
         res["results"] += t1_beats(rec, cfg)
         res["results"] += t2_safety_under_motion(rec, cfg, rep)
         res["results"] += t4_t5_false_alarms(rec, cfg, rep)
-        res["results"] += t10_auto_call(rec, cfg)
-        if not quick:
+        res["results"] += t10_auto_call(rec, cfg, rep)
+        if is_long_wear(rec):
+            # T7 replays three more times; on days of data that is slow and adds little,
+            # since the lab recordings already test signal loss
+            res["results"].append({"test": "T7", "dataset": rec.dataset, "subject": rec.subject,
+                                   "status": "skipped for long-wear recordings (run on the lab sessions)"})
+        elif not quick:
             res["results"] += t7_signal_loss(rec, cfg)
     res["results"].append(t4_offer_rate_proof(res["results"], limits))
     res["results"] += NOT_RUNNABLE
@@ -370,7 +477,10 @@ def judge(results: list[dict], limits: dict) -> dict:
         if r.get("test") == "T4_proof":
             verdict["T4_proof"] = {"hours": r["hours"], "hours_needed": r["hours_needed"], "gentle_offers": r["gentle_offers"],
                                    "upper95_offers_per_week": r["upper95_offers_per_week"],
-                                   "shows_under_1_per_week": r["shows_under_1_per_week"]}
+                                   "shows_under_1_per_week": r["shows_under_1_per_week"],
+                                   "shows_under_1_per_day": r["shows_under_1_per_day"],
+                                   "people": r["people"], "spread_ok": r["spread_ok"],
+                                   "gate_openings_per_waking_hour": r["gate_openings_per_waking_hour"]}
     verdict["note"] = ("T1 and T4 are reported, not judged here: T1 needs pyPPG, T4's limit applies to the nurses' data. "
                        "T4_proof shows whether the recordings are long enough to show under 1 unneeded offer a week.")
     return verdict

@@ -8,6 +8,16 @@ PATH/TO/WESAD holds S2/S2.pkl ... (the UCI download unzipped); PATH/TO/PPG_Field
 holds S1/S1.pkl ... . --e4 takes one or more Empatica E4 export folders. --quick skips
 T7 (signal loss), which replays each recording three more times.
 
+Any dataset with a loader registered in closed_loop.harness.loaders.LOADERS can be named
+with --dataset NAME PATH (repeatable), for example
+
+    python tools/run_public_tests.py --dataset e4_sessions PATH/TO/ROOT --utc-offset -5
+
+--utc-offset is passed to loaders that take one (the wearers' fixed offset from UTC, in
+hours). A recording with a known local clock that lasts 10 days or more runs as long-wear:
+no baseline seed, and only waking hours after offers become possible count toward the
+336-hour proof target. --list shows the registered loaders.
+
 Before anything runs, the script writes the frozen header (model version, config hash,
 pass limits) to OUT/<run>/pass_limits.json, as Team 3 11.4 asks. Results go to
 results.json (every row) and summary.md (per dataset, person and condition).
@@ -17,12 +27,27 @@ Check each dataset's licence before use (Team 3 11.4).
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import time
 from pathlib import Path
 
 from closed_loop.config import Config
 from closed_loop.harness import loaders, runner
+
+
+def load_named(name: str, path: Path, utc_offset_h: float | None = None) -> list:
+    """Run a registered loader. Folder-of-pickle datasets get one call per pickle."""
+    if name not in loaders.LOADERS:
+        raise SystemExit(f"no loader named {name!r}; known: {', '.join(sorted(loaders.LOADERS))}")
+    fn = loaders.LOADERS[name]
+    if name in ("wesad", "dalia"):
+        return [fn(p) for p in find_pickles(path)]
+    kwargs = {}
+    if utc_offset_h is not None and "utc_offset_h" in inspect.signature(fn).parameters:
+        kwargs["utc_offset_h"] = utc_offset_h
+    got = fn(path, **kwargs)
+    return list(got) if isinstance(got, (list, tuple)) else [got]
 
 
 def find_pickles(root: Path) -> list[Path]:
@@ -65,11 +90,19 @@ def main() -> None:
     ap.add_argument("--wesad", type=Path)
     ap.add_argument("--dalia", type=Path)
     ap.add_argument("--e4", type=Path, nargs="*", default=[])
+    ap.add_argument("--dataset", nargs=2, action="append", default=[], metavar=("NAME", "PATH"),
+                    help="a registered loader and its path; repeatable")
+    ap.add_argument("--utc-offset", type=float, help="wearers' offset from UTC in hours, for loaders that take one")
+    ap.add_argument("--list", action="store_true", help="list the registered loaders and stop")
     ap.add_argument("--out", type=Path, default=Path("results"))
     ap.add_argument("--limits", type=Path, help="JSON pass limits (default: Team 3 placeholders)")
     ap.add_argument("--subjects", nargs="*", help="only these subject ids, e.g. S2 S3")
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args()
+    if a.list:
+        for name, fn in sorted(loaders.LOADERS.items()):
+            print(f"{name}: {(fn.__doc__ or '').strip().splitlines()[0] if fn.__doc__ else ''}")
+        return
 
     cfg = Config()
     limits = json.loads(a.limits.read_text()) if a.limits else runner.DEFAULT_LIMITS
@@ -84,6 +117,8 @@ def main() -> None:
     if a.dalia:
         recs += [loaders.load_dalia(p) for p in find_pickles(a.dalia)]
     recs += [loaders.load_e4_folder(p) for p in a.e4]
+    for name, path in a.dataset:
+        recs += load_named(name, Path(path), a.utc_offset)
     if a.subjects:
         recs = [r for r in recs if r.subject in set(a.subjects)]
     if not recs:

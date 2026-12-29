@@ -89,3 +89,19 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 ### For Team 1 (Psychology)
 1. Requiring a new rise held for 5 minutes delays every gentle offer by at least 5 minutes, and attacks often peak within 10. Is that delay acceptable for a gentle offer?
 2. The gate ignores sleep. Should early-night surges (first third of the night) also be tested?
+
+## Long-wear dataset questions (Dec 29)
+
+### For Team 2 (Sensing)
+1. ADARP's zip layout couldn't be checked from here. The loader looks for E4 files at any depth under each person's folder; the first real run will say what it found.
+2. BIG IDEAS doesn't state a time zone, and its dates are shifted. The loader uses the files' own wall clock for time of day. Is that right?
+3. Sleep is guessed from stillness between 10 PM and 8 AM (3 h or more), because none of these datasets labels sleep. Is there a better rule, or a dataset with sleep labels?
+4. ADARP button presses mark the 30 minutes before each press as stress. Is 30 minutes the right span?
+
+### For Team 3 (Algorithm)
+1. The proof needs at least 10 people with no one over a fifth of the hours. The fifth is a developer placeholder: what share do you want?
+2. Hours inside marked stress events are left out of the proof, and offers within an hour of one are reported separately but still counted as unneeded. Is that the split you want?
+
+### For the PI (bennu)
+1. All four datasets come from one wristband model (Empatica E4) and unusual groups, so a pass on them is a first check, not proof for everyday wearers.
+2. The nurse dataset shows no licence. The loader reads it from your own download only; no copies go in the repo.

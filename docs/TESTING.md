@@ -46,6 +46,35 @@ The script writes the frozen header (model version, config hash, pass limits) be
 
 Shortcut: public recordings last hours, so each person's baseline is seeded from their own rest segment (WESAD baseline, PPG-DaLiA sitting). This overstates how well the baseline is known.
 
+### Long-wear datasets (Dec 29, Team 2 section 13)
+
+All four are Empatica E4 exports (BVP 64 Hz, EDA 4 Hz, skin temperature, accelerometer 32 Hz): one wristband model, and unusual groups (students in recovery, nurses in the pandemic, people with high glucose, students in exams). A pass on them says nothing yet about other devices or everyday people. Nothing from them is in this repo: download each yourself and point the tool at the folder.
+
+```
+python tools/run_public_tests.py --dataset adarp PATH/TO/ADARP --utc-offset -6 --out results
+python tools/run_public_tests.py --dataset nurse PATH/TO/Stress_dataset --out results
+python tools/run_public_tests.py --dataset big_ideas PATH/TO/big-ideas-glycemic --out results
+python tools/run_public_tests.py --dataset exam PATH/TO/wearable-exam-stress/data --out results
+```
+
+| Loader | Layout it reads | Clock | Stress events | Sleep |
+|---|---|---|---|---|
+| `adarp` (Zenodo, CC BY 4.0) | ROOT/person/... E4 folders or zips, at any depth. **Assumed**: the zip's layout couldn't be checked from here; the first run says what it found | `--utc-offset` (none given: runs as lab sessions) | Each button press marks the 30 min before it (`press_window_s`) | Guessed: still, between 10 PM and 8 AM, 3 h or more |
+| `nurse` (Dryad, no licence shown: local use only, never commit or share copies) | ROOT/ID/... E4 folders or zips, and SurveyResults.xlsx or .csv | US Central standard time (UTC-6) | Survey stress level 1 or 2 marks "confirmed stress"; level 0 "confirmed calm" (counted as ordinary hours) | Guessed, as above |
+| `big_ideas` (PhysioNet, attribution) | ROOT/001 ... ROOT/016, each with Timestamp CSVs | The files' own wall clock (dates are shifted for privacy; the time zone isn't stated) | None: no stress labels | Guessed, as above |
+| `exam` (PhysioNet) | ROOT/S1/Midterm 1 ... E4 folders | US Central (CST/CDT) | The whole session is marked "exam" | None (daytime, about 3 h) |
+
+The accelerometer unit (1/64 g, m/s² or g) is read from the data and noted on each recording. Samples are resampled to the model's rates (64 Hz pulse, 32 Hz accelerometer). Sessions of one person are joined on one clock, with the gaps left empty; windows that touch a gap are skipped.
+
+How offers are scored on these recordings (Team 2 13, Team 3 Dec 29):
+
+- Each offer is counted as during a marked stress event, within an hour of one, or far from any. Offers during an event are reported but not counted as unneeded, and those hours are left out of the proof target.
+- Offers are counted before any weekly cap: the cap is off while counting, since it would hide unneeded offers and hold back real ones.
+- Gate openings per waking hour are reported per person and in total, since Team 3 expects the gate, not the long check, to decide how often the two-check method offers. The gate's settings (`two_check.gate_hr_z`, `gate_share`, `short_window_s`) are in the config.
+- The proof row reports both targets: 336 waking hours with zero unneeded offers shows under 1 a week; 48 waking hours (three 16-hour days) shows under 1 a day. It also needs at least 10 people, with no one person over a fifth of the hours (a developer placeholder).
+
+Runtime: replay takes about 23 ms per 10-second step on this computer, so about 200 seconds per person-day; ADARP alone is roughly 2 to 3 hours.
+
 What a pass can show and what it can't: see Team 3 11.4. A pass means ready for the pilot, not that the device detects panic.
 
 ## What comes next: the researchers' rigorous test plan
