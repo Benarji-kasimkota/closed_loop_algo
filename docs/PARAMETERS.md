@@ -157,6 +157,14 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `max_gentle_offers_per_week` | `1` | **needs-review** | Team 3 11.3 and 12.4: at most one gentle offer a week (disputed: Sense2Stop used one a day); Team 1 and the PI decide; None turns the cap off for testing |
 | `panic_history_pacer_mode` | `'step_down'` | team-default | Team 3 6.5: step-down pacer by default for people with a panic disorder history |
 | `panic_history_level1_silent` | `True` | team-default | Team 3 6.5: silent Level 1 by default for people with a panic disorder history (Ehlers 1988) |
+| `pacer_pulse_frac_of_resting_hr` | `0.8` | **needs-review** | Team 1, Phase B day 3 (Dec 29): pacer pulse about 20% below resting heart rate (slow haptic heartbeat, Costa et al. 2016 and 2019) |
+| `cue_monitor` | `'switch'` | **needs-review** | Team 1, Phase B day 3 (Dec 29): monitor arousal while the cue runs; stop or switch it if arousal rises (relaxation-induced anxiety in about 15-53%) |
+| `cue_monitor_grace_s` | `60.0` | developer | Developer guess: no stop in the cue's first minute, while heart rate settles into the pace |
+| `cue_monitor_rise_bpm` | `8.0` | developer | Developer guess: heart rate this far above its level at the cue's start counts as rising |
+| `cue_monitor_hold_s` | `60.0` | developer | Developer guess: the rise must hold this long before the cue stops |
+| `recovery_log_s` | `1800.0` | team-default | Team 1, Phase B day 3 (Dec 29): log heart rate, HRV and motion every minute for 30 min after the cue |
+| `recovery_reading_s` | `60.0` | team-default | Team 1, Phase B day 3 (Dec 29): one recovery reading a minute |
+| `recovery_taps_at_s` | `(0.0, 600.0)` | team-default | Team 1, Phase B day 3 (Dec 29): taps at cue end and at 10 min |
 
 ## escalation
 
@@ -172,6 +180,9 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `auto_call` | `False` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): legal question (Illinois bans automatic dialers with no two-way talk); the parts list says apps cannot call 9-1-1 themselves. Off by default |
 | `message_contact_on_no_answer` | `True` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): without a hard sign, message the trusted contact and keep prompting; needs the wearer's consent at setup |
 | `check_in_only_awake` | `True` | **needs-review** | Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): the check-in runs only while awake and while HR is still high (Team 3 assumption) |
+| `settle_rule` | `'tap_then_trend'` | **needs-review** | Team 1, Phase B day 3 (Dec 29): settled check = the person's tap first, then heart rate trending toward their baseline; heart rate need not be back within 10 min |
+| `settle_trend_window_s` | `300.0` | **needs-review** | Developer guess: the trend is the slope of heart rate over the last 5 minutes |
+| `settle_max_slope_bpm_per_min` | `0.0` | **needs-review** | Developer guess: flat or falling counts as trending toward baseline |
 
 ## two_check
 
@@ -185,11 +196,28 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `reading_s` | `60.0` | developer | Developer choice: one heart-rate reading per minute, so overlapping 60 s windows are not counted as separate evidence (Team 3: overlapping windows make false alarms clump) |
 | `min_readings` | `4` | developer | Developer guess: fewest minute readings on each side before a comparison runs |
 | `baseline_lag_days` | `3.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): start the baseline a few days back, as WHOOP did (Miller et al. 2020 used nights 7 to 21 back); 3 days is a developer guess |
-| `long_test` | `'rank'` | developer | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): Kernel Landmarks or a simpler median test; default is a rank test on heart rate (median-based, one-sided), Kernel Landmarks selectable |
+| `long_test` | `'top_percentile'` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): Kernel Landmarks or a simpler median test; Team 3 day 3 (Dec 29): default is now the baseline's top 1%; the v0.2 rank test and Kernel Landmarks are selectable |
+| `long_percentile` | `99.0` | **needs-review** | Team 3, Phase B day 3 (Dec 29): long check against the baseline's top 1% (99th percentile), not its middle; a binomial tail on how many new readings sit above it |
+| `reading_spacing` | `'autocorr'` | **needs-review** | Team 3, Phase B day 3 (Dec 29): one-minute heart-rate readings are correlated; space them out or use a test that allows for autocorrelation. Default: effective sample size n(1-r)/(1+r) from the lag-1 autocorrelation |
+| `reading_spacing_s` | `120.0` | developer | Developer guess for 'spaced' mode: one reading every 2 minutes |
 | `offers_per_week_for_alpha` | `1.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): alpha = offers allowed a week / tests run a week. 1 a week (Team 3) or 1 a day (apps) is the PI's decision; keep equal to action.max_gentle_offers_per_week |
 | `assumed_tests_per_week` | `14.0` | team-default | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): the gate fires about twice a day, 14 tests a week; used until a week of real counts exists |
 | `alpha_max` | `0.05` | team-default | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): never looser than the usual 95% (alpha 0.05) |
 | `retest_s` | `600.0` | developer | Developer guess: while the gate stays open, test again at most every 10 min; every test counts toward alpha |
 | `pass_hold_s` | `600.0` | developer | Developer guess: a pass allows an offer for the next 10 min |
 | `apply_to_level2` | `False` | **needs-review** | Developer choice: Level 2 (fast surge, pacer at once) is not held back by the two checks in this draft; Team 3 and Team 1 to decide |
+
+## personalize
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `enabled` | `True` | **needs-review** | Team 1, Phase B day 3 (Dec 29): personalize in three steps (baseline, personal model of all labelled arousal, panic weighting later) |
+| `min_labelled_events` | `10` | team-default | Team 1, Phase B day 3 (Dec 29): personal model after about 10 labelled events (personal model with about 10 windows beat generic, 61.6 vs 42.5%) |
+| `holdout_frac` | `0.3` | developer | Developer choice: the newest 30% of labels are held out to compare personal and generic |
+| `min_holdout` | `3` | developer | Developer guess: at least 3 held-out labels before any switch |
+| `min_gain` | `0.05` | developer | Developer guess: personal must beat generic by this much balanced accuracy on held-out labels |
+| `panic_weighting_after` | `20` | **needs-review** | Team 1, Phase B day 3 (Dec 29): panic weighting comes later; 20 sudden-fear labels is a developer guess (13 attacks in 1,960 h, Meuret 2011) |
+| `panic_weight` | `2.0` | developer | Developer guess: weight of a sudden-fear label once panic weighting starts |
+| `pretrain_on_unlabelled` | `False` | **needs-review** | Team 1, Phase B day 3 (Dec 29): optional pre-training on each person's unlabelled wear; here only feature scaling learned from it |
+| `min_unlabelled` | `500` | developer | Developer guess: unlabelled windows needed before their scaling is used |
 

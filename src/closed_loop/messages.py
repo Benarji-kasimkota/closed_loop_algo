@@ -54,7 +54,17 @@ MESSAGES: dict[str, str] = {
     # v0.2 label tap after an episode (Team 1 Phase B day 2): the only way to tell
     # a sudden wave of fear from stress. Feeds the per-person calibration path.
     "label_tap": "When you have a moment: what was that like?",
+    # Phase B day 3 (Team 1): the cue stops or changes if arousal rises while it runs
+    # (relaxation-induced anxiety in about 15-53%). Never blames the wearer.
+    "cue_stopped": "Let's pause the breathing for now. Some people find it doesn't suit them in the moment, and that's okay.",
+    "cue_switch_offer": "Let's pause the breathing. Would you like to try something else, like naming a few things you can see around you?",
+    # Phase B day 3 (Team 1): recovery taps at the cue's end and 10 minutes later.
+    "recovery_tap": "How do you feel compared with before?",
+    "recovery_tap_later": "Ten minutes on: how do you feel compared with before?",
 }
+
+# Recovery tap answers (Team 1 day 3); keys are internal.
+RECOVERY_OPTIONS = ("calmer", "about_the_same", "worse")
 
 # Shown on the label tap. Keys are internal labels; the wearer sees the text.
 LABEL_OPTIONS = (

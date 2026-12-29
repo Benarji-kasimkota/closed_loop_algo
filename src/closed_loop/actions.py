@@ -21,6 +21,12 @@ score, and the HR term dominates once the pacer runs; see open questions.
 'step_down' mode (open question to Team 1): start near the wearer's current
 breathing rate and slow by 1 breath/min each minute down to 6, since syncing
 gets harder under a stressor (PIV, Miri 2020).
+
+Phase B day 3 (Team 1): the pacer's pulse runs about 20% below the wearer's
+resting heart rate (action.pacer_pulse_frac_of_resting_hr; slow haptic
+heartbeat, Costa et al.), breathing near 6 a minute without asking for deep
+breaths, 5 minutes a session. Team 1 also found that feeling calmer often comes
+before heart rate drops, and that a 5-minute session did as well as 20.
 """
 
 from __future__ import annotations
@@ -56,11 +62,19 @@ class ActionLayer:
         self.pacer = PacerState()
         self.offers: deque = deque(maxlen=64)
         self.offered_this_episode = False
+        self.resting_hr: float | None = None  # set by the pipeline from the baseline, for the pacer pulse
 
     def offers_this_week(self, now: float) -> int:
         return sum(1 for t in self.offers if now - t < 7 * 86400.0)
 
     def pacer_params(self, breathing_rate: float | None) -> dict:
+        p = self._pacer_params(breathing_rate)
+        r = self.resting_hr
+        p["pulse_bpm"] = None if r is None else round(self.cfg.pacer_pulse_frac_of_resting_hr * r, 1)
+        p["breathing_wording"] = "slow, never deep"  # Team 1: never ask for deep or big breaths
+        return p
+
+    def _pacer_params(self, breathing_rate: float | None) -> dict:
         c = self.cfg
         if c.pacer_mode == "step_down":
             start = max(c.pacer_target_bpm, min(breathing_rate or 12.0, 20.0))
