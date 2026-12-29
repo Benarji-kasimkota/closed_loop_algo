@@ -180,7 +180,7 @@ Proposed by Team 3 from Bennu's description of an adapting-window method; untest
 - `two_check.enabled = False` gives the v0.2 behaviour.
 
 ### 5.8 Public-data harness (`src/closed_loop/harness/`, `tools/run_public_tests.py`)
-See `docs/TESTING.md`.
+See `docs/TESTING.md`. Loaders register by name (`loaders.LOADERS`); the long-wear ones (ADARP, nurse stress, BIG IDEAS, exam stress) are in `harness/datasets.py`. A recording with a known local clock that lasts 10 days or more replays as long-wear: real time of day, no baseline seed, and offers only once the model allows them.
 
 ## 6. What is not in this draft
 

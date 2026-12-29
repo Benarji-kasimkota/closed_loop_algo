@@ -9,3 +9,5 @@ What a pass can show and what it cannot: see docs/TESTING.md. A pass means
 "ready for the pilot", never "detects panic": no public dataset holds a
 recorded panic attack.
 """
+
+from . import datasets  # noqa: E402,F401  (registers the long-wear dataset loaders)
