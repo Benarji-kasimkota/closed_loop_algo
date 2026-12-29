@@ -105,3 +105,17 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 ### For the PI (bennu)
 1. All four datasets come from one wristband model (Empatica E4) and unusual groups, so a pass on them is a first check, not proof for everyday wearers.
 2. The nurse dataset shows no licence. The loader reads it from your own download only; no copies go in the repo.
+
+## Day 3 model questions (Dec 29)
+
+### For Team 1 (Psychology)
+1. Cue monitor: 8 bpm above the cue's start, held for 1 minute, after a 1-minute grace. Team 1 also found people feel calmer before heart rate drops, so heart rate may lag. Is heart rate the right signal, or should EDA or a tap decide?
+2. "Switch" offers naming a few things they can see. Is that the right alternative, or should the cue simply stop?
+3. Settled: is "flat or falling over 5 minutes and no higher than at the start" the trend you meant?
+4. Personal model: "something else" labels are left out as unclear. Should they count as not arousal?
+5. When is "later" for panic weighting? The draft uses 20 sudden-fear or dizzy labels.
+
+### For Team 3 (Algorithm)
+1. The effective-count correction estimates r from 10 readings, which is noisy; r is clipped to 0-0.95. Would you rather estimate r once per person from their baseline?
+2. The top-1% long check needs at least 100 baseline readings per time-of-day bin. Is a smaller bin count acceptable early on, or should it fall back to the rank test?
+3. Do the new defaults (autocorrelation and top 1%) change your estimate of 2-50 unneeded offers a waking week? The public-data run on bennu's laptop will give counts.

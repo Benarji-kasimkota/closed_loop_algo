@@ -182,6 +182,21 @@ Proposed by Team 3 from Bennu's description of an adapting-window method; untest
 ### 5.8 Public-data harness (`src/closed_loop/harness/`, `tools/run_public_tests.py`)
 See `docs/TESTING.md`. Loaders register by name (`loaders.LOADERS`); the long-wear ones (ADARP, nurse stress, BIG IDEAS, exam stress) are in `harness/datasets.py`. A recording with a known local clock that lasts 10 days or more replays as long-wear: real time of day, no baseline seed, and offers only once the model allows them.
 
+### 5.9 Phase B day 3 model changes (Teams 1 and 3, Dec 29)
+
+Team 1:
+- **Settled check** (`escalation.py`): the person's "better" tap comes first, then heart rate must be trending toward their baseline (flat or falling over the last 5 minutes, and no higher than at the session start). It does not have to be back within 10 minutes. v0.2's rule (half the rise gone) stays selectable as `escalation.settle_rule = "fraction"`.
+- **Watching the cue** (`recovery.py`, `CueMonitor`): relaxation raises anxiety in about 15-53% of people. If heart rate at rest climbs 8 bpm above its level at the cue's start and holds for a minute (after a first-minute grace), the cue stops and, by default, offers something else. If arousal is still flagged, the after-session check-in follows, so the emergency step still runs.
+- **Pacer defaults** (`actions.py`): pulse about 20% below resting heart rate (`pulse_bpm`), 6 breaths a minute, never worded as deep breaths, 5 minutes.
+- **Recovery log** (`recovery.py`, `RecoveryLog`): for 30 minutes after each cue, one row a minute (median heart rate, median ln RMSSD, commonest motion class), and taps at the cue's end and 10 minutes on. A tap is not sent while the after-session check-in is asking, so the person gets one question at a time. The log changes no decision.
+- **Personalizing in three steps** (`personalize.py`): personal baseline from day one; after about 10 labelled events, a small logistic model learns which flagged rises were arousal for this person (sudden fear, dizzy or short of air, stress) and which were not (exercise, fine). The wearer is switched to it only when it beats the generic rules on their newest 30% of labels, held out. It can only hold back a gentle offer, never a safety message or Level 2. Panic weighting starts after 20 sudden-fear or dizzy labels. Optional: feature scaling learned from unlabelled wear.
+
+Team 3:
+- **Correlated readings** (`two_checks.py`): one-minute readings shrink to an effective count n(1-r)/(1+r) from their lag-1 autocorrelation, and the short check is a one-sided Welch t-test on those counts. "spaced" (one reading every 2 minutes) and v0.2's "every_minute" rank test are selectable.
+- **Top 1% of the baseline**: the long check asks how many new readings sit above the baseline's 99th percentile; p is the binomial tail with a 1% chance each, shrunk for correlation. It needs at least 100 baseline readings in that time-of-day bin.
+
+All numbers are placeholders for the teams (docs/PARAMETERS.md).
+
 ## 6. What is not in this draft
 
 - No real data in the repo. The harness loads public datasets that you download yourself.

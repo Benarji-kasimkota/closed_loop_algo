@@ -29,6 +29,20 @@ before, and against the lagged baseline) while the wearer is at rest and awake.
 The checks run only when the raised-heart-rate-at-rest gate opens. A rise
 without their agreement is logged only. If they agree later in the same
 episode, the offer is made then. Level 2 and the safety rules are unchanged.
+
+Phase B day 3 (Teams 1 and 3, Dec 29):
+  * the pacer's pulse is about 20% below resting heart rate (actions.py);
+  * while the cue runs, heart rate is watched and the cue stops or switches
+    if arousal rises (recovery.CueMonitor);
+  * for 30 minutes after each cue, a recovery log (heart rate, HRV, motion
+    each minute) and taps at the cue's end and 10 minutes on (recovery.RecoveryLog);
+  * settled after a session = the tap first, then heart rate trending toward
+    baseline (escalation.py);
+  * the two checks allow for correlated readings and compare against the
+    baseline's top 1% (two_checks.py);
+  * personalizing in three steps (personalize.py): a personal model of all
+    labelled arousal may hold back a gentle offer, only after it beats the
+    generic rules on the wearer's own held-out labels.
 """
 
 from __future__ import annotations
@@ -51,6 +65,8 @@ from .detector import ChangePoint
 from .dsp.filters import bandpass
 from .dsp.ppg_peaks import detect_peaks
 from .dsp.waveforms import WaveformModel
+from .personalize import Personalizer
+from .recovery import CueMonitor, RecoveryLog
 from .records import Action, Command, Decision, Features, Level, MotionClass, SafetyFlag, SensorWindow, UserProfile
 
 WEEK_S = 7 * 86400.0
@@ -95,6 +111,12 @@ class ClosedLoop:
         self._episode_start_t: float | None = None
         self.ill_days: set[int] = set()
         self.notes: list[tuple[float, str]] = []  # weekly notes (not alerts)
+        self.cue = CueMonitor(self.cfg.action)
+        self.recovery: RecoveryLog | None = None
+        self.recovery_logs: list[RecoveryLog] = []
+        self.personal = Personalizer(self.cfg.personalize)
+        self._episode_features: dict | None = None
+        self._personal_hold = False
 
     # ------------------------------------------------------------------
     def process(self, window: SensorWindow) -> Decision:
@@ -125,6 +147,9 @@ class ClosedLoop:
         elif clear and self.detector.state.level == Level.RISING:
             self.baseline.add_drift_sample(f)
         hr_med = self.baseline.median("hr", f)
+        self.actions.resting_hr = hr_med
+        if c.personalize.pretrain_on_unlabelled and f.hr_ok:
+            self.personal.observe_unlabelled(f.as_dict())
         if not self.baseline.frozen and hr_med is not None and f.hr_ok and f.hr is not None and f.motion != MotionClass.STILL:
             self.activity.observe(f.hr, hr_med, f.motion_intensity, recent)
         if not self.activity.fitted:
@@ -145,6 +170,7 @@ class ClosedLoop:
             reasons = [f"learning your baseline: day {days:.1f} of {c.baseline.target_days:.0f}"]
             acts = self.actions.plan(Level.NORMAL, Level.NORMAL, now, f.breathing_rate, flags)
             acts += self._escalation_tick(f, hr_med, Level.NORMAL, now)
+            acts += self._cue_and_recovery(f, acts, Level.NORMAL, hr_med)
             return Decision(now, Level.NORMAL, None, reasons, acts, flags, scored=False, signal_grade=f.signal_grade)
 
         expected = self.activity.expected_hr(hr_med, f.motion_intensity, recent)
@@ -168,16 +194,24 @@ class ClosedLoop:
             self.safety.pacer_started(now)
         if res.level >= Level.RISING and res.previous == Level.NORMAL:
             self._episode_start_t = now
+            self._episode_features = f.as_dict()
+            p_ar = self.personal.prob_arousal(self._episode_features)
+            self._personal_hold = p_ar is not None and p_ar < 0.5
+        if res.level == Level.NORMAL:
+            self._personal_hold = False
         flags += self.safety.on_level(res.level, res.previous, now)
         quiet = not self.baseline.offers_allowed(now)
         quiet_reason = None
         two_ok = (not c.two_check.enabled) or self.two_check.passed_recently(now)
         if not quiet and not two_ok:
             quiet, quiet_reason = True, "the two checks have not agreed"
+        if not quiet and self._personal_hold:
+            # Level 1 only: the personal model never touches Level 2 or a safety message.
+            quiet, quiet_reason = True, "personal model: rises like this were usually not arousal for this person"
         acts = self.actions.plan(res.level, res.previous, now, f.breathing_rate, flags,
                                  quiet_level1=quiet, quiet_reason=quiet_reason)
         if (c.two_check.enabled and tc is not None and tc["passed"] and res.level == Level.RISING
-                and res.previous == Level.RISING and self.baseline.offers_allowed(now)):
+                and res.previous == Level.RISING and self.baseline.offers_allowed(now) and not self._personal_hold):
             acts += self.actions.gentle_offer(now)  # the checks agreed after the rise began
         if tc is not None:
             res.reasons.append(f"two checks: {tc['reason']} (alpha {tc['alpha']:.3f})")
@@ -188,6 +222,7 @@ class ClosedLoop:
         if not any(a.command == Command.STOP_PACER for a in acts):
             acts += self.actions.tick(res.level, now)
         acts += self._escalation_tick(f, hr_med, res.level, now)
+        acts += self._cue_and_recovery(f, acts, res.level, hr_med)
         if res.level >= Level.RISING and res.previous == Level.NORMAL and self._episode_start_t is not None:
             # Team 3 12.3: calm windows just before a flagged episode leave the baseline.
             self.baseline.drop_rows_after(now - c.baseline.exclude_around_episode_s)
@@ -215,11 +250,56 @@ class ClosedLoop:
             self._session_checked = self._session_checked and p.running
         return out
 
+    def _cue_and_recovery(self, f: Features, acts: list[Action], level: Level, hr_med: float | None) -> list[Action]:
+        """Team 1 day 3: watch the cue while it runs, then log the half hour after it."""
+        now = f.t_end
+        out: list[Action] = []
+        cmds = [a.command for a in acts]
+        if Command.START_PACER in cmds:
+            self._cue_started(now, f)
+        elif self.actions.pacer.running and self.cue.started_at is not None:
+            stop = self.cue.step(now, f)
+            if stop:
+                self.actions.pacer.running = False
+                out += stop
+                if level >= Level.RISING and not self._session_checked:
+                    self._session_checked = True
+                    out += self.escalation.session_ended(now, f, hr_med)
+        if Command.STOP_PACER in cmds or Command.STOP_PACER in [a.command for a in out]:
+            merged = any(a.command == Command.PHONE_CHECK_IN and a.params.get("escalation") for a in acts + out)
+            self._recovery_started(now, merged)
+        if self.recovery is not None:
+            prompting = self.escalation.state.stage.value in ("check_in", "no_answer", "countdown")
+            out += self.recovery.step(now, f, prompting, merged_prompt=getattr(self, "_recovery_merged", False))
+            self._recovery_merged = False
+            if self.recovery.done:
+                self.recovery_logs.append(self.recovery)
+                self.recovery = None
+        return out
+
+    def _cue_started(self, now: float, f: Features | None) -> None:
+        if self.recovery is not None:  # a second cue began inside the last one's recovery half hour
+            self.recovery.done = True
+            self.recovery_logs.append(self.recovery)
+            self.recovery = None
+        self.cue.start(now, f)
+
+    def _recovery_started(self, now: float, merged: bool) -> None:
+        self.recovery = RecoveryLog(self.cfg.action, self.cue.started_at, now, stopped_for_rise=self.cue.stopped_for_rise)
+        self._recovery_merged = merged
+        self.cue.stop()
+
+    def recovery_answer(self, answer: str, now: float) -> None:
+        """Answer to a recovery tap: 'calmer', 'about_the_same' or 'worse'."""
+        log = self.recovery or (self.recovery_logs[-1] if self.recovery_logs else None)
+        if log is not None:
+            log.answer(now, answer)
+
     # ---- wearer input ----------------------------------------------------
     def answer(self, answer: str, now: float) -> None:
         """One-tap check-in answer: 'stressed', 'fine' or 'exercising'. Becomes a label."""
-        f = self._last_features
-        self.labels.add(now, f.as_dict() if f else {}, answer)
+        self.labels.add(now, self._label_features(), answer)
+        self.personal.update(self.labels.rows)
         self.detector.on_answer(answer, now)
         if answer == "stressed":
             self._stressed_until = now + self.cfg.baseline.exclude_after_stressed_s
@@ -232,6 +312,7 @@ class ClosedLoop:
     def user_start_breathing(self, now: float) -> Action:
         rate = self._last_features.breathing_rate if self._last_features else None
         act = self.actions.user_start(now, rate)
+        self._cue_started(now, self._last_features)
         if self.detector.state.level == Level.HIGH:
             self.safety.pacer_started(now)
         self._session_checked = False
@@ -262,10 +343,17 @@ class ClosedLoop:
         from .messages import LABEL_OPTIONS
         if label not in {k for k, _ in LABEL_OPTIONS}:
             raise ValueError(f"unknown label: {label}")
-        f = self._last_features
-        self.labels.add(now, f.as_dict() if f else {}, label)
+        self.labels.add(now, self._label_features(), label)
+        self.personal.update(self.labels.rows)
         if label == "exercise":
             self.detector.on_answer("exercising", now)
+
+    def _label_features(self) -> dict:
+        """A label describes the episode, so it keeps the features from the episode's start."""
+        if self._episode_features is not None:
+            return self._episode_features
+        f = self._last_features
+        return f.as_dict() if f else {}
 
     def mark_ill_day(self, day_start_t: float) -> None:
         """The wearer marked a day as ill: it leaves the baseline (Team 3 12.3)."""
@@ -274,7 +362,9 @@ class ClosedLoop:
         self.baseline.drop_day(d)
 
     def user_stop_breathing(self, now: float) -> Action:
-        return self.actions.user_stop()
+        act = self.actions.user_stop()
+        self._recovery_started(now, merged=False)
+        return act
 
     def log_coffee(self, now: float) -> None:
         """Context and a future classifier feature only. Never suppresses an alert (caffeine can trigger panic)."""

@@ -12,6 +12,11 @@ by default (escalation.auto_call = False).
      "Settled" = the person says yes AND heart rate has moved back toward their
      own baseline. No answer counts as not settled. Heart rate alone never
      decides, because about half of attacks bring no heart-rate rise.
+     Phase B day 3 (Team 1): the tap comes first, then heart rate must be
+     trending toward baseline (flat or falling over the last 5 minutes and no
+     higher than at the session start). It does not have to be back within 10
+     minutes (escalation.settle_rule "tap_then_trend"; v0.2's share-of-the-rise
+     rule is "fraction").
   3. Answers "not better": offer a second session and a message to the trusted
      contact, then show the call button. A person who can answer decides for
      themselves; nothing is called automatically.
@@ -42,7 +47,10 @@ Other rules:
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
+
+import numpy as np
 from enum import Enum
 
 from .config import EscalationConfig, SafetyConfig
@@ -73,6 +81,7 @@ class EscalationState:
     last_moved_t: float = float("-inf")
     call_button_shown: bool = False
     log: list = field(default_factory=list)  # (t, event, details) for review
+    hr_hist: deque = field(default_factory=lambda: deque(maxlen=720))  # (t, hr) from usable windows
 
 
 class Escalation:
@@ -118,9 +127,29 @@ class Escalation:
         lost = f.on_wrist is True and f.safety_hr is None and f.n_beats < self.safety.safety_hr_min_beats
         return bool(lost)
 
+    def hr_slope(self, now: float) -> float | None:
+        """Heart-rate slope over the last settle_trend_window_s, in bpm per minute (None with < 3 points)."""
+        w = self.cfg.settle_trend_window_s
+        pts = [(t, h) for t, h in self.state.hr_hist if now - w <= t <= now]
+        if len(pts) < 3 or pts[-1][0] - pts[0][0] < w / 3:
+            return None
+        tt = np.array([t for t, _ in pts]) / 60.0
+        return float(np.polyfit(tt - tt[0], [h for _, h in pts], 1)[0])
+
     def settled(self, f: Features | None, hr_baseline: float | None) -> bool:
-        """HR has moved back toward baseline by the configured share of the rise."""
+        """Is heart rate backing the wearer's "better" tap? (The tap itself is checked by the caller.)
+
+        tap_then_trend (Team 1 day 3): heart rate no higher than at the session start and, where a
+        trend can be read, flat or falling. fraction (v0.2): a share of the rise must be gone.
+        """
         r, start = self._rate(f), self.state.hr_at_session_start
+        if self.cfg.settle_rule == "tap_then_trend":
+            if r is None or start is None:
+                return False
+            if hr_baseline is not None and r <= hr_baseline:
+                return True
+            slope = self.hr_slope(f.t_end) if f is not None else None
+            return r <= start and (slope is None or slope <= self.cfg.settle_max_slope_bpm_per_min)
         if r is None or start is None or hr_baseline is None:
             return False
         rise = start - hr_baseline
@@ -194,14 +223,17 @@ class Escalation:
         return [Action(Command.STOP_COUNTDOWN, {"message_id": "countdown_cancelled"})]
 
     def reset(self) -> None:
-        log = self.state.log
-        self.state = EscalationState(log=log)
+        log, hist = self.state.log, self.state.hr_hist
+        self.state = EscalationState(log=log, hr_hist=hist)
 
     # ---- every window --------------------------------------------------------
     def tick(self, now: float, f: Features, hr_baseline: float | None, still_flagged: bool) -> list[Action]:
         c, st = self.cfg, self.state
         if f.motion != MotionClass.STILL:
             st.last_moved_t = now
+        r = self._rate(f)
+        if r is not None and f.signal_grade != "poor":
+            st.hr_hist.append((now, r))
         out: list[Action] = []
 
         if st.stage == Stage.WAIT_AWAKE:

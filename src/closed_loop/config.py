@@ -169,6 +169,18 @@ class ActionConfig:
     max_gentle_offers_per_week: int | None = 1
     panic_history_pacer_mode: str = "step_down"
     panic_history_level1_silent: bool = True
+    # Team 1, Phase B day 3: the pacer's pulse runs about 20% below the wearer's resting heart rate
+    pacer_pulse_frac_of_resting_hr: float = 0.8
+    # Team 1 day 3: watch arousal while the cue runs and stop or switch it if arousal rises
+    # (relaxation-induced anxiety in about 15-53%). "off", "stop" or "switch".
+    cue_monitor: str = "switch"
+    cue_monitor_grace_s: float = 60.0
+    cue_monitor_rise_bpm: float = 8.0
+    cue_monitor_hold_s: float = 60.0
+    # Team 1 day 3: recovery log after the cue (HR, HRV, motion each minute) and two taps
+    recovery_log_s: float = 1800.0
+    recovery_reading_s: float = 60.0
+    recovery_taps_at_s: tuple = (0.0, 600.0)
 
 
 @dataclass(frozen=True)
@@ -190,6 +202,12 @@ class EscalationConfig:
     auto_call: bool = False
     message_contact_on_no_answer: bool = True
     check_in_only_awake: bool = True
+    # Team 1, Phase B day 3: settled = the person's tap first, then heart rate trending
+    # toward their baseline; it does not need to be back within 10 minutes.
+    # "tap_then_trend" (default) or "fraction" (v0.2: a share of the rise must be gone).
+    settle_rule: str = "tap_then_trend"
+    settle_trend_window_s: float = 300.0
+    settle_max_slope_bpm_per_min: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -211,13 +229,43 @@ class TwoCheckConfig:
     reading_s: float = 60.0
     min_readings: int = 4
     baseline_lag_days: float = 3.0
-    long_test: str = "rank"  # "rank" (one-sided Mann-Whitney on heart rate) or "kernel_landmarks"
+    # Team 3, Phase B day 3: compare against the baseline's top 1%, not its middle.
+    # "top_percentile" (default), "rank" (one-sided Mann-Whitney, v0.2) or "kernel_landmarks"
+    long_test: str = "top_percentile"
+    long_percentile: float = 99.0
+    # Team 3 day 3: one-minute readings are correlated. "autocorr" (default) uses an effective
+    # sample size from the readings' lag-1 autocorrelation; "spaced" keeps one reading every
+    # reading_spacing_s; "every_minute" is v0.2 (every minute counted as independent).
+    reading_spacing: str = "autocorr"
+    reading_spacing_s: float = 120.0
     offers_per_week_for_alpha: float = 1.0
     assumed_tests_per_week: float = 14.0
     alpha_max: float = 0.05
     retest_s: float = 600.0
     pass_hold_s: float = 600.0
     apply_to_level2: bool = False
+
+
+@dataclass(frozen=True)
+class PersonalizeConfig:
+    """Team 1, Phase B day 3: personalize in three steps.
+
+    1. Personal baseline (baseline.py), from day one.
+    2. A personal model of all labelled arousal, once about 10 labelled events exist.
+       It is used only when it beats the generic rules on this person's own held-out labels.
+    3. Panic weighting later, once enough sudden-fear labels exist.
+    Optional: learn feature scaling from the person's unlabelled wear first.
+    """
+
+    enabled: bool = True
+    min_labelled_events: int = 10
+    holdout_frac: float = 0.3
+    min_holdout: int = 3
+    min_gain: float = 0.05
+    panic_weighting_after: int = 20
+    panic_weight: float = 2.0
+    pretrain_on_unlabelled: bool = False
+    min_unlabelled: int = 500
 
 
 @dataclass(frozen=True)
@@ -230,6 +278,7 @@ class Config:
     action: ActionConfig = field(default_factory=ActionConfig)
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
     two_check: TwoCheckConfig = field(default_factory=TwoCheckConfig)
+    personalize: PersonalizeConfig = field(default_factory=PersonalizeConfig)
 
 
 T3 = "Team 3 review, section 6"
@@ -311,6 +360,14 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "action.pacer_min_minutes": ("team-default", T3 + " 6.5 (at least 5 min)"),
     "action.pacer_mode": ("needs-review", "Team 3 open question to Team 1: start near current rate and slow down? PIV pacer personalised 5-9 breaths/min (Miri 2020)"),
     "action.pacer_target_bpm": ("published", "You et al. 2021"),
+    "action.pacer_pulse_frac_of_resting_hr": ("needs-review", "Team 1, Phase B day 3 (Dec 29): pacer pulse about 20% below resting heart rate (slow haptic heartbeat, Costa et al. 2016 and 2019)"),
+    "action.cue_monitor": ("needs-review", "Team 1, Phase B day 3 (Dec 29): monitor arousal while the cue runs; stop or switch it if arousal rises (relaxation-induced anxiety in about 15-53%)"),
+    "action.cue_monitor_grace_s": ("developer", "Developer guess: no stop in the cue's first minute, while heart rate settles into the pace"),
+    "action.cue_monitor_rise_bpm": ("developer", "Developer guess: heart rate this far above its level at the cue's start counts as rising"),
+    "action.cue_monitor_hold_s": ("developer", "Developer guess: the rise must hold this long before the cue stops"),
+    "action.recovery_log_s": ("team-default", "Team 1, Phase B day 3 (Dec 29): log heart rate, HRV and motion every minute for 30 min after the cue"),
+    "action.recovery_reading_s": ("team-default", "Team 1, Phase B day 3 (Dec 29): one recovery reading a minute"),
+    "action.recovery_taps_at_s": ("team-default", "Team 1, Phase B day 3 (Dec 29): taps at cue end and at 10 min"),
     "action.pacer_step_bpm_per_min": ("developer", "Developer guess for step_down mode"),
     "signal.tremor_band_hz": ("needs-review", "Team 2 sensing doc section 12 (Phase B day 2): 3-8 Hz trembling flag. Team 3 6.1 wrote 4-12 Hz; the two teams to agree"),
     "signal.arm_swing_band_hz": ("team-default", "Team 3 6.1: walking is a slow regular swing of about 1-3 Hz"),
@@ -373,6 +430,18 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "escalation.auto_call": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): legal question (Illinois bans automatic dialers with no two-way talk); the parts list says apps cannot call 9-1-1 themselves. Off by default"),
     "escalation.message_contact_on_no_answer": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): without a hard sign, message the trusted contact and keep prompting; needs the wearer's consent at setup"),
     "escalation.check_in_only_awake": ("needs-review", "Feasibility Report, proposed emergency step (Team 3 design with Teams 1 and 2): the check-in runs only while awake and while HR is still high (Team 3 assumption)"),
+    "escalation.settle_rule": ("needs-review", "Team 1, Phase B day 3 (Dec 29): settled check = the person's tap first, then heart rate trending toward their baseline; heart rate need not be back within 10 min"),
+    "escalation.settle_trend_window_s": ("needs-review", "Developer guess: the trend is the slope of heart rate over the last 5 minutes"),
+    "escalation.settle_max_slope_bpm_per_min": ("needs-review", "Developer guess: flat or falling counts as trending toward baseline"),
+    "personalize.enabled": ("needs-review", "Team 1, Phase B day 3 (Dec 29): personalize in three steps (baseline, personal model of all labelled arousal, panic weighting later)"),
+    "personalize.min_labelled_events": ("team-default", "Team 1, Phase B day 3 (Dec 29): personal model after about 10 labelled events (personal model with about 10 windows beat generic, 61.6 vs 42.5%)"),
+    "personalize.holdout_frac": ("developer", "Developer choice: the newest 30% of labels are held out to compare personal and generic"),
+    "personalize.min_holdout": ("developer", "Developer guess: at least 3 held-out labels before any switch"),
+    "personalize.min_gain": ("developer", "Developer guess: personal must beat generic by this much balanced accuracy on held-out labels"),
+    "personalize.panic_weighting_after": ("needs-review", "Team 1, Phase B day 3 (Dec 29): panic weighting comes later; 20 sudden-fear labels is a developer guess (13 attacks in 1,960 h, Meuret 2011)"),
+    "personalize.panic_weight": ("developer", "Developer guess: weight of a sudden-fear label once panic weighting starts"),
+    "personalize.pretrain_on_unlabelled": ("needs-review", "Team 1, Phase B day 3 (Dec 29): optional pre-training on each person's unlabelled wear; here only feature scaling learned from it"),
+    "personalize.min_unlabelled": ("developer", "Developer guess: unlabelled windows needed before their scaling is used"),
     "two_check.enabled": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): offer the pacer only when the short and long comparisons agree at rest; untested, so the teams decide whether it stays on"),
     "two_check.gate_hr_z": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): cheap gate = raised heart rate at rest; how raised is a developer guess"),
     "two_check.gate_share": ("developer", "Developer guess: share of the gate stretch's readings that must be raised, so one low reading does not close it"),
@@ -381,12 +450,15 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "two_check.reading_s": ("developer", "Developer choice: one heart-rate reading per minute, so overlapping 60 s windows are not counted as separate evidence (Team 3: overlapping windows make false alarms clump)"),
     "two_check.min_readings": ("developer", "Developer guess: fewest minute readings on each side before a comparison runs"),
     "two_check.baseline_lag_days": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): start the baseline a few days back, as WHOOP did (Miller et al. 2020 used nights 7 to 21 back); 3 days is a developer guess"),
-    "two_check.long_test": ("developer", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): Kernel Landmarks or a simpler median test; default is a rank test on heart rate (median-based, one-sided), Kernel Landmarks selectable"),
+    "two_check.long_test": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): Kernel Landmarks or a simpler median test; Team 3 day 3 (Dec 29): default is now the baseline's top 1%; the v0.2 rank test and Kernel Landmarks are selectable"),
     "two_check.offers_per_week_for_alpha": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): alpha = offers allowed a week / tests run a week. 1 a week (Team 3) or 1 a day (apps) is the PI's decision; keep equal to action.max_gentle_offers_per_week"),
     "two_check.assumed_tests_per_week": ("team-default", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): the gate fires about twice a day, 14 tests a week; used until a week of real counts exists"),
     "two_check.alpha_max": ("team-default", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): never looser than the usual 95% (alpha 0.05)"),
     "two_check.retest_s": ("developer", "Developer guess: while the gate stays open, test again at most every 10 min; every test counts toward alpha"),
     "two_check.pass_hold_s": ("developer", "Developer guess: a pass allows an offer for the next 10 min"),
+    "two_check.long_percentile": ("needs-review", "Team 3, Phase B day 3 (Dec 29): long check against the baseline's top 1% (99th percentile), not its middle; a binomial tail on how many new readings sit above it"),
+    "two_check.reading_spacing": ("needs-review", "Team 3, Phase B day 3 (Dec 29): one-minute heart-rate readings are correlated; space them out or use a test that allows for autocorrelation. Default: effective sample size n(1-r)/(1+r) from the lag-1 autocorrelation"),
+    "two_check.reading_spacing_s": ("developer", "Developer guess for 'spaced' mode: one reading every 2 minutes"),
     "two_check.apply_to_level2": ("needs-review", "Developer choice: Level 2 (fast surge, pacer at once) is not held back by the two checks in this draft; Team 3 and Team 1 to decide"),
     "action.level1_silent": ("needs-review", "Team 1: alerts can raise anxiety (Ehlers 1988); should Level 1 default to silent logging?"),
 }

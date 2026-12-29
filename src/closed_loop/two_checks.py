@@ -26,6 +26,18 @@ one-sided rank tests on heart rate (median-based, robust to a few bad
 readings). The long check can use the Kernel Landmarks test instead
 (two_check.long_test).
 
+Phase B day 3 (Team 3, Dec 29):
+  * One-minute readings are correlated, so counting each as independent
+    overstates the evidence. two_check.reading_spacing "autocorr" (default)
+    shrinks each side to its effective size n(1-r)/(1+r), r the lag-1
+    autocorrelation, and the short check becomes a one-sided Welch t-test on
+    those sizes; "spaced" keeps one reading every reading_spacing_s;
+    "every_minute" is the v0.2 rank test.
+  * The long check compares against the baseline's top 1% (99th percentile),
+    not its middle: p is the binomial tail of how many new readings sit above
+    it, each having a 1% chance under "usual for this person". The rank test
+    and Kernel Landmarks stay selectable (two_check.long_test).
+
 What this cannot do: neither check can tell panic from strong stress, and
 both depend on a heart-rate rise, which about half of attacks do not show
 (Team 1). The public-data harness counts how often it lets an offer through.
@@ -37,7 +49,7 @@ from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import mannwhitneyu
+from scipy.stats import binom, mannwhitneyu, t as t_dist
 
 from .baseline import Baseline, bin_of
 from .config import TwoCheckConfig
@@ -90,6 +102,80 @@ def _one_sided_rank_p(higher, lower) -> float | None:
         return 1.0
     method = "exact" if len(x) * len(y) <= 400 and len(set(np.concatenate([x, y]))) == len(x) + len(y) else "asymptotic"
     return float(mannwhitneyu(x, y, alternative="greater", method=method).pvalue)
+
+
+def lag1_autocorr(x) -> float:
+    """Lag-1 autocorrelation, clipped to [0, 0.95] (a negative estimate from a few readings is noise)."""
+    x = np.asarray(x, float)
+    if len(x) < 3 or np.allclose(x, x[0]):
+        return 0.0
+    d = x - x.mean()
+    r = float(np.sum(d[1:] * d[:-1]) / np.sum(d * d))
+    return float(min(0.95, max(0.0, r)))
+
+
+def effective_n(n: int, r: float) -> float:
+    """Effective number of independent readings for an AR(1)-like series."""
+    return max(1.0, n * (1.0 - r) / (1.0 + r))
+
+
+def pooled_autocorr(*groups) -> float:
+    """r from several stretches, each centred on its own mean, so a step between them is not read as correlation."""
+    num = den = 0.0
+    for g in groups:
+        g = np.asarray(g, float)
+        if len(g) < 2:
+            continue
+        d = g - g.mean()
+        num += float(np.sum(d[1:] * d[:-1]))
+        den += float(np.sum(d * d))
+    if den <= 0:
+        return 0.0
+    return float(min(0.95, max(0.0, num / den)))
+
+
+def welch_one_sided_p(higher, lower, n_eff_x: float, n_eff_y: float) -> float | None:
+    """One-sided Welch t-test that `higher` has the larger mean, with effective sample sizes."""
+    x, y = np.asarray(higher, float), np.asarray(lower, float)
+    if len(x) < 2 or len(y) < 2:
+        return None
+    diff = float(x.mean() - y.mean())
+    vx, vy = float(np.var(x, ddof=1)), float(np.var(y, ddof=1))
+    se2 = vx / n_eff_x + vy / n_eff_y
+    if se2 <= 1e-12:
+        return 0.0 if diff > 0 else 1.0
+    tv = diff / np.sqrt(se2)
+    num = se2 ** 2
+    den = (vx / n_eff_x) ** 2 / max(n_eff_x - 1, 1e-6) + (vy / n_eff_y) ** 2 / max(n_eff_y - 1, 1e-6)
+    df = max(1.0, num / den if den > 0 else n_eff_x + n_eff_y - 2)
+    return float(t_dist.sf(tv, df))
+
+
+def top_percentile_p(new, base, percentile: float, n_eff: float | None = None) -> tuple[float | None, float]:
+    """P(at least k of n new readings above the baseline's percentile | usual for this person).
+
+    With n_eff, k and n shrink in proportion, so correlated readings count for less.
+    Returns (p, threshold).
+    """
+    new = np.asarray(new, float)
+    q = float(np.percentile(np.asarray(base, float), percentile))
+    n = len(new)
+    if n == 0:
+        return None, q
+    k = int(np.sum(new > q))
+    if n_eff is not None and n_eff < n:
+        k = int(np.floor(k * n_eff / n))
+        n = max(1, int(np.floor(n_eff)))
+    if k == 0:
+        return 1.0, q
+    return float(binom.sf(k - 1, n, 1.0 - percentile / 100.0)), q
+
+
+def spaced(readings: list, every: int) -> list:
+    """Keep every `every`-th reading, counting back from the newest."""
+    if every <= 1:
+        return readings
+    return readings[::-1][::every][::-1]
 
 
 def min_rank_p(n_x: int, n_y: int) -> float:
@@ -168,9 +254,23 @@ class TwoCheck:
         before = [hr for _, hr, _ in _readings(self.entries, now - 2 * c.short_window_s, now - c.short_window_s, c.reading_s)]
         base = self._baseline_readings(now, f, baseline)
 
-        short_p = _one_sided_rank_p(new, before) if len(before) >= c.min_readings else None
+        mode = c.reading_spacing
+        if mode == "spaced":
+            k = max(1, int(round(c.reading_spacing_s / c.reading_s)))
+            new, before = spaced(new, k), spaced(before, k)
+        r_short = pooled_autocorr(new, before) if mode == "autocorr" else 0.0
+        need = c.min_readings if mode != "spaced" else max(2, c.min_readings // max(1, int(round(c.reading_spacing_s / c.reading_s))))
+        if len(before) < need:
+            short_p = None
+        elif mode == "autocorr":
+            short_p = welch_one_sided_p(new, before, effective_n(len(new), r_short), effective_n(len(before), r_short))
+        else:
+            short_p = _one_sided_rank_p(new, before)
         long_p = None
-        if len(base) >= c.min_readings:
+        base_needed = c.min_readings
+        if c.long_test == "top_percentile":
+            base_needed = max(c.min_readings, int(np.ceil(100.0 / max(1e-6, 100.0 - c.long_percentile))))
+        if len(base) >= base_needed:
             if c.long_test == "kernel_landmarks":
                 rng = np.random.default_rng(int(now) % (2 ** 32))
                 ref = np.asarray(base, float)
@@ -178,17 +278,21 @@ class TwoCheck:
                     ref = rng.choice(ref, 300, replace=False)
                 res = kernel_landmarks_test(ref[:, None], np.asarray(new, float)[:, None], n_permutations=199, seed=int(now) % 1000)
                 long_p = res.p_value if np.median(new) > np.median(ref) else 1.0
+            elif c.long_test == "top_percentile":
+                n_eff = effective_n(len(new), lag1_autocorr(new)) if mode == "autocorr" else None
+                long_p, _ = top_percentile_p(new, base, c.long_percentile, n_eff)
             else:
                 long_p = _one_sided_rank_p(new, base)
 
-        floor = min_rank_p(len(new), len(before)) if before else None
+        floor = min_rank_p(len(new), len(before)) if before and mode != "autocorr" else None
         if short_p is None:
             reason = "short check: not enough readings just before"
         elif floor is not None and floor >= alpha:
             reason = (f"short check cannot reach alpha {alpha:.4f} with {len(new)} and {len(before)} readings "
                       f"(smallest possible p {floor:.4f}); lengthen two_check.short_window_s or raise the offer budget")
         elif long_p is None:
-            reason = f"long check: baseline older than {c.baseline_lag_days:g} days is too small"
+            reason = (f"long check: baseline older than {c.baseline_lag_days:g} days is too small "
+                      f"({len(base)} readings, {base_needed} needed)")
         elif short_p >= alpha and long_p >= alpha:
             reason = "neither check agrees"
         elif short_p >= alpha:

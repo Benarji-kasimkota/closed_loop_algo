@@ -23,8 +23,10 @@ src/closed_loop/
   trends.py          weekly notes on slow resting HR and HRV changes (never alerts)
   two_checks.py      Team 3's two checks (just changed? unusual for this person?) before a gentle offer
   actions.py         haptic tap and breathing pacer
+  recovery.py        watching the cue while it runs, and the 30-minute recovery log after it
+  personalize.py     three-step personalizing: baseline, personal model once it beats generic, panic weighting later
   messages.py        every word the wearer sees
-  classifier.py      stub for a personal model trained on the wearer's answers
+  classifier.py      label store and the hard rules a personal model must keep
   pipeline.py        ClosedLoop: wires it all together
   harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests
 tools/

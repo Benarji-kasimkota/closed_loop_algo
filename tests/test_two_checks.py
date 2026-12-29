@@ -123,8 +123,9 @@ def test_alpha_comes_from_the_offer_budget():
 
 
 def test_short_check_says_when_alpha_is_out_of_reach():
+    """v0.2 rank mode only: the autocorrelation-aware t-test (default since day 3) has no such floor."""
     assert min_rank_p(5, 5) == pytest.approx(1 / 252)
-    tc = TwoCheck(TwoCheckConfig())
+    tc = TwoCheck(TwoCheckConfig(reading_spacing="every_minute"))
     tc.tests.extend(NOW - np.arange(400) * 1000.0)  # alpha 1/400 is below 1/252
     res = feed(tc, BASE, NOW, [66.0] * 60 + [82.0] * 40, z_of)
     assert res and not res[0].passed and "cannot reach alpha" in res[0].reason
@@ -134,7 +135,7 @@ def test_kernel_landmarks_long_check_runs_but_is_weak_with_five_readings():
     """Finding for Team 3: with 5 minute readings the Kernel Landmarks test cannot confirm even a
     16 bpm rise at alpha 0.05, while the rank test can. It needs more readings than the short window gives."""
     kl = feed(TwoCheck(TwoCheckConfig(long_test="kernel_landmarks")), BASE, NOW, [66.0] * 60 + [82.0] * 40, z_of)
-    rank = feed(TwoCheck(TwoCheckConfig()), BASE, NOW, [66.0] * 60 + [82.0] * 40, z_of)
+    rank = feed(TwoCheck(TwoCheckConfig(long_test="rank")), BASE, NOW, [66.0] * 60 + [82.0] * 40, z_of)
     assert len(kl) == 1 and kl[0].long_p is not None
     assert rank[0].long_p < 0.05 and kl[0].long_p > rank[0].long_p
 
