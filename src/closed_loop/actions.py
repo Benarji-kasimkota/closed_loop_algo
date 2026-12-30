@@ -63,6 +63,16 @@ class ActionLayer:
         self.offers: deque = deque(maxlen=64)
         self.offered_this_episode = False
         self.resting_hr: float | None = None  # set by the pipeline from the baseline, for the pacer pulse
+        self.strength = self._clamp(cfg.vibration_strength)  # Team 1 day 4: the wearer can change it
+
+    def _clamp(self, x: float) -> float:
+        c = self.cfg
+        return float(min(c.vibration_strength_max, max(c.vibration_strength_min, x)))
+
+    def set_strength(self, x: float) -> float:
+        """The wearer's vibration strength, 0 to 1 of the motor's range, kept inside the allowed range."""
+        self.strength = self._clamp(float(x))
+        return self.strength
 
     def offers_this_week(self, now: float) -> int:
         return sum(1 for t in self.offers if now - t < 7 * 86400.0)
@@ -72,10 +82,23 @@ class ActionLayer:
         r = self.resting_hr
         p["pulse_bpm"] = None if r is None else round(self.cfg.pacer_pulse_frac_of_resting_hr * r, 1)
         p["breathing_wording"] = "slow, never deep"  # Team 1: never ask for deep or big breaths
+        p["strength"] = self.strength
         return p
 
     def _pacer_params(self, breathing_rate: float | None) -> dict:
         c = self.cfg
+        if c.pacer_mode == "ramp":  # Team 2 breathing cue v0.1 (lab only)
+            if breathing_rate:
+                start = breathing_rate * (1.0 - c.pacer_start_below_frac)
+            else:
+                start = c.pacer_start_default_bpm
+            start = float(min(c.pacer_start_max_bpm, max(c.pacer_floor_bpm, start)))
+            target = max(c.pacer_floor_bpm, min(c.pacer_target_bpm, start))
+            return {"mode": "ramp", "start_bpm": round(start, 2), "target_bpm": target,
+                    "step_bpm_per_min": c.pacer_step_bpm_per_min, "floor_bpm": c.pacer_floor_bpm,
+                    "inhale_exhale_ratio": 1.0, "hold_s": 0.0, "inhale": "rise", "exhale": "fall",
+                    "turn_gap_ms": c.pacer_turn_gap_ms, "motor": c.pacer_motor, "min_minutes": c.pacer_min_minutes,
+                    "lab_only": True}
         if c.pacer_mode == "step_down":
             start = max(c.pacer_target_bpm, min(breathing_rate or 12.0, 20.0))
             return {"mode": "step_down", "start_bpm": start, "target_bpm": c.pacer_target_bpm,
@@ -134,7 +157,7 @@ class ActionLayer:
             return [Action(Command.LOG_ONLY, {"event": "rising", "reason": "weekly gentle-offer limit"})]
         self.offers.append(now)
         self.offered_this_episode = True
-        return [Action(Command.HAPTIC_TAP, {"gentle": True}),
+        return [Action(Command.HAPTIC_TAP, {"gentle": True, "strength": self.strength}),
                 Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing"}),
                 Action(Command.PHONE_CHECK_IN, {"message_id": "check_in", "options": list(CHECK_IN_OPTIONS)})]
 
@@ -154,7 +177,12 @@ class ActionLayer:
         return []
 
     def user_start(self, now: float, breathing_rate: float | None = None) -> Action:
-        return self._start_pacer(now, breathing_rate)
+        """The wearer's one-tap start (Team 3 day 4: always on). Never counted as an offer."""
+        if not self.cfg.wearer_pacer_button:
+            raise RuntimeError("the wearer's start-pacer button is switched off in this config")
+        act = self._start_pacer(now, breathing_rate)
+        act.params["started_by"] = "wearer"
+        return act
 
     def user_stop(self) -> Action:
         self.pacer.stopped_by_user = True
@@ -162,8 +190,26 @@ class ActionLayer:
 
     def _start_pacer(self, now: float, breathing_rate: float | None) -> Action:
         self.pacer = PacerState(running=True, started_at=now)
-        return Action(Command.START_PACER, self.pacer_params(breathing_rate))
+        return Action(Command.START_PACER, {**self.pacer_params(breathing_rate), "started_by": "model"})
 
     def _stop_pacer(self) -> Action:
         self.pacer.running = False
         return Action(Command.STOP_PACER, {})
+
+
+def ramp_schedule(params: dict) -> list[dict]:
+    """Minute-by-minute plan for the ramp cue (Team 2 v0.1): the rate, and each breath's
+    inhale (vibration rising) and exhale (falling), equal in length, with the turn gap
+    taken out of each half. No holds."""
+    if params.get("mode") != "ramp":
+        raise ValueError("ramp_schedule needs ramp-mode pacer params")
+    out = []
+    rate = params["start_bpm"]
+    gap = params["turn_gap_ms"] / 1000.0
+    for minute in range(int(round(params["min_minutes"]))):
+        cycle = 60.0 / rate
+        half = cycle / 2.0
+        out.append({"minute": minute, "bpm": round(rate, 2), "inhale_s": round(half - gap, 3),
+                    "exhale_s": round(half - gap, 3), "gap_s": gap, "hold_s": 0.0})
+        rate = max(params["target_bpm"], params["floor_bpm"], rate - params["step_bpm_per_min"])
+    return out

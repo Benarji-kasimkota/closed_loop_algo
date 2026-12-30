@@ -219,20 +219,35 @@ def ev_row(event=None, cmd=()):
             "two_check": None, "asleep": False, "armed": True, "gate_open": False, "event": event}
 
 
-def test_offers_in_marked_events_are_not_counted_as_unneeded():
+def test_only_offers_more_than_an_hour_from_any_marked_event_are_false_alarms():
+    """Team 2 14 (Dec 30): inside, near and rejected-event offers are reported, not counted."""
     cfg = Config()
     per_h = int(3600 / cfg.signal.hop_s)
     tap = Command.HAPTIC_TAP.value
     rows = ([ev_row("during", [tap])] + [ev_row("during")] * (per_h - 1)
             + [ev_row("near", [tap])] + [ev_row("near")] * (per_h - 1)
+            + [ev_row("rejected", [tap])] + [ev_row("rejected")] * (per_h - 1)
             + [ev_row(None, [tap])] + [ev_row()] * (per_h - 1))
     r = loaders.Recording("X", "p", np.zeros(10), 64.0, np.zeros((10, 3)), 32.0)
     (t4,) = [x for x in runner.t4_t5_false_alarms(r, cfg, {"rows": rows, "mode": runner.LONG_WEAR}) if x["test"] == "T4"]
-    assert t4["offers_and_pacer_by_event"] == {"during": 1, "near": 1, "far": 1}
-    assert t4["gentle_offers"] == 3 and t4["gentle_offers_outside_events"] == 2
-    assert t4["waking_armed_hours"] == pytest.approx(2.0, abs=0.01)  # the event hour is left out
+    assert t4["offers_and_pacer_by_event"] == {"during": 1, "near": 1, "rejected": 1, "far": 1}
+    assert t4["gentle_offers"] == 4 and t4["gentle_offers_far"] == 1
+    assert t4["waking_far_hours"] == pytest.approx(1.0, abs=0.01)  # only the far hour counts
+    assert t4["waking_hours_all"] == pytest.approx(4.0, abs=0.01)
     proof = runner.t4_offer_rate_proof([t4], runner.DEFAULT_LIMITS)
-    assert proof["gentle_offers"] == 2
+    assert proof["gentle_offers"] == 1 and proof["hours"] == pytest.approx(1.0, abs=0.01)
+    assert proof["offers_and_pacer_by_event"] == {"during": 1, "near": 1, "rejected": 1, "far": 1}
+    assert proof["false_alarm_min_distance_s"] == 3600.0
+
+
+def test_event_class_marks_inside_near_rejected_and_far():
+    r = loaders.Recording("X", "p", np.zeros(10), 64.0, np.zeros((10, 3)), 32.0)
+    r.events = [(10000.0, 11000.0, "confirmed_stress"), (30000.0, 31000.0, "confirmed_calm")]
+    assert r.event_class(10500.0, 3600.0) == "during"
+    assert r.event_class(13000.0, 3600.0) == "near"
+    assert r.event_class(30500.0, 3600.0) == "rejected"
+    assert r.event_class(20000.0, 3600.0) is None
+    assert r.event_class(15000.0, 3600.0) is None  # 4000 s after the stress event ends
 
 
 def test_gate_openings_are_counted_per_waking_hour():

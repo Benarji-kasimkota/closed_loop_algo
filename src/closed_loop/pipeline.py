@@ -66,6 +66,7 @@ from .dsp.filters import bandpass
 from .dsp.ppg_peaks import detect_peaks
 from .dsp.waveforms import WaveformModel
 from .personalize import Personalizer
+from .labels import EveningCheck, LabelLog, SurgeTracker, MODEL_CHOICES, canonical
 from .recovery import CueMonitor, RecoveryLog
 from .records import Action, Command, Decision, Features, Level, MotionClass, SafetyFlag, SensorWindow, UserProfile
 
@@ -117,6 +118,10 @@ class ClosedLoop:
         self.personal = Personalizer(self.cfg.personalize)
         self._episode_features: dict | None = None
         self._personal_hold = False
+        # Team 1, Phase B day 4: labelling with low burden
+        self.label_log = LabelLog(self.cfg.labels)
+        self.surges = SurgeTracker(self.cfg.labels)
+        self.evening = EveningCheck(self.cfg.labels)
 
     # ------------------------------------------------------------------
     def process(self, window: SensorWindow) -> Decision:
@@ -133,6 +138,9 @@ class ClosedLoop:
         if after_exercise and f.motion != MotionClass.ACTIVE and f.hrv_ok:
             # Team 3 6.4: HR only, no HRV, for about 90 min after exercise.
             f.ln_rmssd, f.pnn50, f.hrv_ok, f.hrv_blocked_reason = None, None, False, "after exercise"
+        if c.action.pause_pulse_scoring_during_cue and self.actions.pacer.running:
+            # Team 2 day 4: the motor spoils the wrist pulse. Scoring pauses; safety rules keep safety_hr.
+            f.hr_ok, f.hrv_ok, f.hrv_blocked_reason = False, False, "cue motor running"
         self._last_features = f
         flags: list[SafetyFlag] = self.safety.per_window(f, self.actions.pacer.running)
 
@@ -171,6 +179,7 @@ class ClosedLoop:
             acts = self.actions.plan(Level.NORMAL, Level.NORMAL, now, f.breathing_rate, flags)
             acts += self._escalation_tick(f, hr_med, Level.NORMAL, now)
             acts += self._cue_and_recovery(f, acts, Level.NORMAL, hr_med)
+            acts += self._labelling(f, None)
             return Decision(now, Level.NORMAL, None, reasons, acts, flags, scored=False, signal_grade=f.signal_grade)
 
         expected = self.activity.expected_hr(hr_med, f.motion_intensity, recent)
@@ -185,7 +194,7 @@ class ClosedLoop:
 
         tc = None
         if c.two_check.enabled:
-            self.two_check.push(f, z.get("hr"))
+            self.two_check.push(f, z.get("hr"), hr_med)
             r2 = self.two_check.step(now, f, self.baseline)
             tc = None if r2 is None else r2.as_dict()
 
@@ -223,6 +232,10 @@ class ClosedLoop:
             acts += self.actions.tick(res.level, now)
         acts += self._escalation_tick(f, hr_med, res.level, now)
         acts += self._cue_and_recovery(f, acts, res.level, hr_med)
+        raw_z = None
+        if f.hr is not None and f.hr_ok and f.signal_grade != "poor":
+            raw_z = self.baseline.z("hr", f.hr, f)  # not adjusted for movement, so movement surges show
+        acts += self._labelling(f, raw_z)
         if res.level >= Level.RISING and res.previous == Level.NORMAL and self._episode_start_t is not None:
             # Team 3 12.3: calm windows just before a flagged episode leave the baseline.
             self.baseline.drop_rows_after(now - c.baseline.exclude_around_episode_s)
@@ -295,9 +308,50 @@ class ClosedLoop:
         if log is not None:
             log.answer(now, answer)
 
+    # ---- labelling (Team 1 Phase B day 4) ------------------------------------
+    def _labelling(self, f: Features, hr_z: float | None) -> list[Action]:
+        lc = self.cfg.labels
+        now = f.t_end
+        s = self.surges.push(now, hr_z, f.motion, bool(f.asleep), f.as_dict())
+        if s is not None and s.explained_by is not None and lc.auto_labels:
+            lab = self.label_log.add(s.t0, now, s.explained_by, "auto_motion" if s.explained_by == "body" else "auto_sleep")
+            s.label_id = lab.id
+            if lc.auto_labels_train and lab.choice in MODEL_CHOICES and s.features:
+                self.labels.add(s.t0, s.features, lab.choice)
+                self.personal.update(self.labels.rows)
+        hour = f.hour_of_day if f.hour_of_day is not None else (now % 86400.0) / 3600.0
+        if self.evening.due(now, hour, not f.asleep):
+            self.evening.review(now)
+            act = self.evening.build(now, hour, self.surges)
+            return [] if act is None else [act]
+        return []
+
+    def evening_answer(self, surge_id: int, choice: str, now: float) -> list[Action]:
+        """The wearer's tap for one surge in the evening check. Returns any symptom questions."""
+        s = self.surges.get(surge_id)
+        lab = self.label_log.add(s.t0, now, choice, "evening_check")
+        s.label_id = lab.id
+        self.evening.answered(surge_id)
+        if lab.choice in MODEL_CHOICES and s.features:
+            self.labels.add(s.t0, s.features, lab.choice)
+            self.personal.update(self.labels.rows)
+        return self.label_log.symptom_questions(lab)
+
+    def label_symptoms(self, label_id: int, answers: dict) -> None:
+        """Answers to the skippable symptom questions: True (yes), False (no) or None (skipped)."""
+        self.label_log.add_symptoms(label_id, answers)
+
+    def label_progress(self) -> dict:
+        """Progress toward the labels the personal model needs (Team 1 day 4)."""
+        return self.label_log.progress(self.cfg.personalize.min_labelled_events)
+
+    def set_vibration_strength(self, x: float) -> float:
+        return self.actions.set_strength(x)
+
     # ---- wearer input ----------------------------------------------------
     def answer(self, answer: str, now: float) -> None:
         """One-tap check-in answer: 'stressed', 'fine' or 'exercising'. Becomes a label."""
+        self.label_log.add(self._episode_start_t if self._episode_start_t is not None else now, now, answer, "check_in")
         self.labels.add(now, self._label_features(), answer)
         self.personal.update(self.labels.rows)
         self.detector.on_answer(answer, now)
@@ -338,15 +392,19 @@ class ClosedLoop:
         return self.escalation.call_button_pressed(now)
 
     # ---- labels (Team 1 Phase B day 2) ---------------------------------------
-    def label(self, label: str, now: float) -> None:
-        """One-tap label after an episode. Stored for the per-person calibration path."""
-        from .messages import LABEL_OPTIONS
-        if label not in {k for k, _ in LABEL_OPTIONS}:
-            raise ValueError(f"unknown label: {label}")
-        self.labels.add(now, self._label_features(), label)
+    def label(self, label: str, now: float) -> list[Action]:
+        """One-tap label after an episode, in the one format (Team 1 day 4). Older keys are
+        accepted and stored as their new choice. Returns the symptom questions, if any."""
+        choice = canonical(label)  # raises on an unknown label
+        if choice == "sleep":
+            raise ValueError("'sleep' is only set automatically")
+        lab = self.label_log.add(self._episode_start_t if self._episode_start_t is not None else now, now,
+                                 label, "after_episode")
+        self.labels.add(now, self._label_features(), choice)
         self.personal.update(self.labels.rows)
         if label == "exercise":
             self.detector.on_answer("exercising", now)
+        return self.label_log.symptom_questions(lab)
 
     def _label_features(self) -> dict:
         """A label describes the episode, so it keeps the features from the episode's start."""

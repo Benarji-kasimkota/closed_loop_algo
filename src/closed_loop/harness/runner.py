@@ -36,13 +36,17 @@ from ..pipeline import ClosedLoop
 from ..records import Command, Level, MotionClass, SensorWindow
 from . import ecg as ecg_mod
 from .loaders import EXERCISE, REST, Recording
+from ..presets import GATE_PRESETS, apply_preset, hours_needed_for
+from .loaders import STRESS_EVENTS
 from .metrics import align_delay, hr_series, match_beats, poisson_upper_95, rmssd_ms, rule_of_three
 
 SHORTCUT = "baseline seeded from this person's own rest segment; weekly offer limit off while counting"
 LONG_WEAR = "long-wear: baseline built from the first days, no seed; weekly offer limit off while counting"
 # a recording this long, with a known local clock, can build the 7-day, 7-night baseline for real
 LONG_WEAR_MIN_DAYS = 10.0
-# Team 2 13: score offers during a marked stress event, within an hour of one, or far from any
+# Team 2 13 and 14: score offers during a marked stress event, within an hour of one, within an
+# hour of another marked event (e.g. one a nurse rejected), or far from all. Only far offers are
+# false alarms. Fixed here before any run and written into the frozen header (Team 2 14, Dec 30).
 EVENT_NEAR_S = 3600.0
 
 DEFAULT_LIMITS = {
@@ -54,7 +58,11 @@ DEFAULT_LIMITS = {
            "proof_waking_hours_1_per_day": 48, "waking_hours_per_day": 16,
            "proof_min_people": 10, "proof_max_share_per_person": 0.2,
            "proof_spread_note": "Team 3 (Dec 29): everyday wear from at least 10 people; Team 2 13: cap each person's share (0.2 is a developer placeholder)",
-           "proof_note": "Feasibility Report (Team 3, Dec 28): zero unneeded offers in 336 waking hours shows under 1 a week with 95% confidence"},
+           "proof_note": "Feasibility Report (Team 3, Dec 28): zero unneeded offers in 336 waking hours shows under 1 a week with 95% confidence",
+           "false_alarm_min_distance_s": EVENT_NEAR_S,
+           "false_alarm_note": "Team 2 14 (Dec 30): an offer is a false alarm only if more than 60 min from any marked or flagged event; near and inside offers are reported beside it",
+           "episode_match_before_s": 0, "episode_match_after_s": 600,
+           "episode_match_note": "Developer placeholder (day 4): a labelled episode counts as caught if an offer or pacer start comes during it or up to 10 min after it ends (Team 1: median attack about 8 min); Team 3 to set"},
     "T5": {"offers_during_exercise": 0},
     "T7": {"report_only": True, "drop_fractions": [0.1, 0.3, 0.5]},
     "T10": {"countdown_starts_in_healthy_data": 0},
@@ -145,7 +153,8 @@ def is_long_wear(rec: Recording) -> bool:
     return rec.local_start_s is not None and rec.days >= LONG_WEAR_MIN_DAYS
 
 
-def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offers=False, seed=None) -> dict:
+def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offers=False, seed=None,
+           near_s: float = EVENT_NEAR_S) -> dict:
     """Run the whole model over one recording. Returns per-window records.
 
     seed=None picks the mode: no seed for a long-wear recording, the rest-segment seed
@@ -185,10 +194,23 @@ def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offer
                      "two_check": None if d.two_check is None else bool(d.two_check["passed"]),
                      "asleep": bool(w.asleep), "armed": bool(armed),
                      "gate_open": bool(loop.two_check.gate_open),
-                     "event": "during" if rec.stress_event_at(t - 1e-6) else
-                              "near" if rec.stress_event_at(t - 1e-6, EVENT_NEAR_S) else None})
+                     "wearer_pacer_starts": sum(1 for a in acts if a.command == Command.START_PACER
+                                                and a.params.get("started_by") == "wearer"),
+                     "evening_surges": sum(len(a.params.get("surges", [])) for a in acts
+                                           if a.command == Command.PHONE_EVENING_CHECK),
+                     "event": rec.event_class(t - 1e-6, near_s)})
+    labels = {"auto_labels": sum(1 for x in loop.label_log.labels if x.source.startswith("auto_")),
+              "evening_checks": len(loop.evening.prompts),
+              "surges": len(loop.surges.surges),
+              "unexplained_surges": sum(1 for x in loop.surges.surges if x.explained_by is None)}
     return {"rows": rows, "n_seed": n_seed, "seed_span": span, "loop": loop, "seeded": bool(seed),
-            "mode": SHORTCUT if seed else LONG_WEAR}
+            "mode": SHORTCUT if seed else LONG_WEAR, "labels": labels}
+
+
+def _model_pacer(r: dict) -> int:
+    """Pacer starts the model made. The wearer's own one-tap starts (Team 3 day 4) are never offers."""
+    n = r["commands"].count(Command.START_PACER.value)
+    return max(0, n - int(r.get("wearer_pacer_starts", 0)))
 
 
 def _by_condition(rows: list, hop_s: float) -> dict:
@@ -308,17 +330,26 @@ def t4_t5_false_alarms(rec: Recording, cfg: Config, rep: dict | None = None) -> 
         waking = sum(1 for r in rows if not r.get("asleep", False) and r.get("armed", True)
                      and r.get("event") != "during") * hop / 3600.0
         asleep_h = sum(1 for r in rows if r.get("asleep", False)) * hop / 3600.0
-        by_ev = {"during": 0, "near": 0, "far": 0}
+        awake_armed = [r for r in rows if not r.get("asleep", False) and r.get("armed", True)]
+        waking_all = len(awake_armed) * hop / 3600.0
+        # Team 2 14: hours and offers that count toward the false-alarm rate are far from every marked event
+        waking_far = sum(1 for r in awake_armed if r.get("event") is None) * hop / 3600.0
+        by_ev = {"during": 0, "near": 0, "rejected": 0, "far": 0}
         for r in rows:
             n = r["commands"].count(Command.HAPTIC_TAP.value) + r["commands"].count(Command.START_PACER.value)
             by_ev[r.get("event") or "far"] += n
         offers_out = sum(r["commands"].count(Command.HAPTIC_TAP.value) for r in rows if r.get("event") != "during")
         pacer_out = sum(r["commands"].count(Command.START_PACER.value) for r in rows if r.get("event") != "during")
+        offers_far = sum(r["commands"].count(Command.HAPTIC_TAP.value) for r in rows if r.get("event") is None)
+        pacer_far = sum(_model_pacer(r) for r in rows if r.get("event") is None)
         gates = sum(1 for a, b in zip([{}] + rows[:-1], rows) if b.get("gate_open") and not a.get("gate_open"))
         row = {"two_check_tests": len(tc), "two_check_passes": sum(tc), "test": "T4", "dataset": rec.dataset, "subject": rec.subject, "condition": c, "hours": round(hours, 3),
                "waking_armed_hours": round(waking, 3), "asleep_hours": round(asleep_h, 3),
                "offers_and_pacer_by_event": by_ev, "gentle_offers_outside_events": offers_out,
                "pacer_starts_outside_events": pacer_out, "gate_openings": gates,
+               "waking_hours_all": round(waking_all, 3), "waking_far_hours": round(waking_far, 3),
+               "gentle_offers_far": offers_far, "pacer_starts_far": pacer_far,
+               "evening_check_surges": sum(r.get("evening_surges", 0) for r in rows),
                "gate_openings_per_waking_hour": None if waking == 0 else gates / waking,
                "windows_scored": scored, "windows_flagged": flagged, "gentle_offers": offers, "pacer_starts": pacer,
                "advice_alerts": advice, "offers_per_hour": None if hours == 0 else offers / hours,
@@ -351,11 +382,11 @@ def t4_offer_rate_proof(results: list[dict], limits: dict) -> dict:
     max_share = float(lim.get("proof_max_share_per_person", 0.2))
     rows = [r for r in results if r.get("test") == "T4"]
 
-    def h(r):
-        return float(r.get("waking_armed_hours", r["hours"]))
+    def h(r):  # far from every marked event (Team 2 14); older rows: outside events, then all hours
+        return float(r.get("waking_far_hours", r.get("waking_armed_hours", r["hours"])))
 
-    def outside(r, k):  # offers outside marked stress events (older rows: all offers)
-        return int(r.get(f"{k}_outside_events", r[k]))
+    def outside(r, k):  # offers far from every marked event (older rows: outside events, then all)
+        return int(r.get(f"{k}_far", r.get(f"{k}_outside_events", r[k])))
     hours = float(sum(h(r) for r in rows))
     offers = sum(outside(r, "gentle_offers") for r in rows)
     pacer = sum(outside(r, "pacer_starts") for r in rows)
@@ -364,7 +395,10 @@ def t4_offer_rate_proof(results: list[dict], limits: dict) -> dict:
     by_ds: dict = {}
     by_person: dict = {}
     gates = 0
+    by_ev = {"during": 0, "near": 0, "rejected": 0, "far": 0}
     for r in rows:
+        for k, v in (r.get("offers_and_pacer_by_event") or {}).items():
+            by_ev[k] = by_ev.get(k, 0) + int(v)
         d = by_ds.setdefault(r["dataset"], {"hours": 0.0, "gentle_offers": 0, "pacer_starts": 0, "gate_openings": 0})
         d["hours"] += h(r); d["gentle_offers"] += outside(r, "gentle_offers"); d["pacer_starts"] += outside(r, "pacer_starts")
         d["gate_openings"] += int(r.get("gate_openings", 0))
@@ -389,10 +423,188 @@ def t4_offer_rate_proof(results: list[dict], limits: dict) -> dict:
             "people": len(people), "people_needed": min_people, "largest_share_of_hours": round(top, 3),
             "largest_share_allowed": max_share, "spread_ok": spread_ok,
             "gate_openings": gates, "gate_openings_per_waking_hour": None if hours == 0 else gates / hours,
-            "by_dataset": by_ds, "by_person": by_person,
-            "hours_counted": "waking hours after offers are possible, outside marked stress events",
-            "offers_counted": "every offer and pacer start outside marked stress events, asleep or awake, before any weekly cap",
+            "by_dataset": by_ds, "by_person": by_person, "offers_and_pacer_by_event": by_ev,
+            "false_alarm_min_distance_s": float(lim.get("false_alarm_min_distance_s", EVENT_NEAR_S)),
+            "hours_counted": "waking hours after offers are possible, more than 60 min from any marked or flagged event",
+            "offers_counted": "every offer and model pacer start more than 60 min from any marked or flagged event, asleep or awake, before any weekly cap; near, inside and rejected-event offers are in offers_and_pacer_by_event",
             "shortcut": sorted({r.get("shortcut", SHORTCUT) for r in rows}) or [SHORTCUT]}
+
+
+# ---------------------------------------------------------------- T4 gate presets (day 4)
+def _offers_at(r: dict) -> int:
+    return r["commands"].count(Command.HAPTIC_TAP.value) + _model_pacer(r)
+
+
+def t4_missed_episodes(rec: Recording, rep: dict, limits: dict | None = None) -> dict:
+    """Labelled stress episodes in one recording, and whether the model offered help.
+
+    An episode is caught if a gentle offer or a pacer start comes from `episode_match_before_s`
+    before it starts to `episode_match_after_s` after it ends. It is countable only if, in that
+    span, at least one window was awake and armed (the model could have made an offer); the rest
+    are reported as not countable, not as missed. A missed episode says whether the gate opened
+    in that span, so Team 3 can tell a gate that stayed shut from tests that did not pass.
+    """
+    lim = (limits or DEFAULT_LIMITS).get("T4", {})
+    before = float(lim.get("episode_match_before_s", 0))
+    after = float(lim.get("episode_match_after_s", 600))
+    rows = rep["rows"]
+    ts = np.array([r["t"] for r in rows]) if rows else np.zeros(0)
+    eps = []
+    for t0, t1, kind in sorted(rec.events):
+        if kind not in STRESS_EVENTS:
+            continue
+        a, b = np.searchsorted(ts, t0 - before, "left"), np.searchsorted(ts, t1 + after, "right")
+        span = rows[a:b]
+        countable = any(r.get("armed", True) and not r.get("asleep", False) for r in span)
+        first = next((r["t"] for r in span if _offers_at(r)), None)
+        gate = any(r.get("gate_open") for r in span)
+        eps.append({"t0": t0, "t1": t1, "kind": kind, "countable": countable, "caught": first is not None,
+                    "gate_opened": gate, "first_offer_s_after_start": None if first is None else first - t0})
+    counted = [e for e in eps if e["countable"]]
+    missed = [e for e in counted if not e["caught"]]
+    # Team 2 14: episodes the nurse rejected are their own group, the closest thing to known false alarms
+    rejected = [(t0, t1) for t0, t1, k in rec.events if k not in STRESS_EVENTS]
+    rej_offer = 0
+    for t0, t1 in rejected:
+        a, b = np.searchsorted(ts, t0 - before, "left"), np.searchsorted(ts, t1 + after, "right")
+        rej_offer += int(any(_offers_at(r) for r in rows[a:b]))
+    # Team 3 day 4: gate openings in the start-up week (the first 7 days once offers are possible)
+    armed_t = next((r["t"] for r in rows if r.get("armed", True)), None)
+    su_open, su_complete = None, False
+    if armed_t is not None:
+        prev = False
+        su_open = 0
+        for r in rows:
+            if r["t"] < armed_t:
+                continue
+            if r["t"] >= armed_t + 7 * 86400.0:
+                su_complete = True
+                break
+            g = bool(r.get("gate_open"))
+            su_open += int(g and not prev)
+            prev = g
+    lab = rep.get("labels") or {}
+    return {"test": "T4_episodes", "dataset": rec.dataset, "subject": rec.subject,
+            "rejected_events": len(rejected), "rejected_events_with_offer": rej_offer,
+            "startup_week_gate_openings": su_open, "startup_week_complete": su_complete,
+            "evening_check_surges": sum(r.get("evening_surges", 0) for r in rows),
+            "auto_labels": int(lab.get("auto_labels", 0)), "evening_checks": int(lab.get("evening_checks", 0)),
+            "labelled_episodes": len(eps), "countable_episodes": len(counted),
+            "caught": len(counted) - len(missed), "missed": len(missed),
+            "missed_gate_never_opened": sum(1 for e in missed if not e["gate_opened"]),
+            "missed_gate_opened": sum(1 for e in missed if e["gate_opened"]),
+            "not_countable": len(eps) - len(counted), "episodes": eps}
+
+
+def _preset_summary(name: str, preset: dict, pcfg: Config, t4_rows: list, ep_rows: list, limits: dict) -> dict:
+    lim = limits.get("T4", {})
+    per_week = float(lim.get("waking_hours_per_week", 112))
+    target = float(preset["target_offers_per_week"])
+    proof = t4_offer_rate_proof(t4_rows, limits)
+    hours = proof["hours"]
+    offers, pacer = proof["gentle_offers"], proof["pacer_starts"]
+    up = proof["upper95_offers_per_week"]
+    need = hours_needed_for(target, per_week)
+    counted = sum(e["countable_episodes"] for e in ep_rows)
+    missed = sum(e["missed"] for e in ep_rows)
+    waking_all = float(sum(float(r.get("waking_hours_all", r.get("waking_armed_hours", r["hours"]))) for r in t4_rows))
+
+    def per_wk(n):
+        return None if waking_all == 0 else n / waking_all * per_week
+    labelled = sum(e["labelled_episodes"] for e in ep_rows)
+    surges_asked = sum(e.get("evening_check_surges", 0) for e in ep_rows)
+    auto = sum(e.get("auto_labels", 0) for e in ep_rows)
+    checks = sum(e.get("evening_checks", 0) for e in ep_rows)
+    su_max = preset.get("startup_week_max_gate_openings")
+    su = [e for e in ep_rows if e.get("startup_week_complete")]
+    su_over = [f"{e['dataset']}/{e['subject']}" for e in su
+               if su_max is not None and e["startup_week_gate_openings"] > su_max]
+    by_ds: dict = {}
+    for ds, d in proof["by_dataset"].items():
+        by_ds[ds] = {"waking_hours": round(d["hours"], 2), "gentle_offers": d["gentle_offers"],
+                     "offers_per_waking_week": None if d["hours"] == 0 else d["gentle_offers"] / d["hours"] * per_week,
+                     "countable_episodes": 0, "missed_episodes": 0, "caught_episodes": 0,
+                     "rejected_events": 0, "rejected_events_with_offer": 0}
+    for e in ep_rows:
+        d = by_ds.setdefault(e["dataset"], {"waking_hours": 0.0, "gentle_offers": 0, "offers_per_waking_week": None,
+                                            "countable_episodes": 0, "missed_episodes": 0, "caught_episodes": 0,
+                                            "rejected_events": 0, "rejected_events_with_offer": 0})
+        d["countable_episodes"] += e["countable_episodes"]
+        d["missed_episodes"] += e["missed"]
+        d["caught_episodes"] += e["caught"]
+        d["rejected_events"] += e.get("rejected_events", 0)
+        d["rejected_events_with_offer"] += e.get("rejected_events_with_offer", 0)
+    return {"test": "T4_presets", "preset": name, "label": preset.get("label", name),
+            "status": preset.get("status", ""), "settings": dict(preset["settings"]),
+            "config_hash": config_hash(pcfg), "target_offers_per_week": target,
+            "waking_hours": hours, "gentle_offers": offers, "pacer_starts": pacer,
+            "offers_per_waking_week": None if hours == 0 else offers / hours * per_week,
+            "offers_and_pacer_per_waking_week": None if hours == 0 else (offers + pacer) / hours * per_week,
+            "upper95_offers_per_week": up,
+            "shows_under_target": up is not None and up < target,
+            "hours_needed_at_zero_offers": need, "enough_hours": hours >= need,
+            "offers_and_pacer_by_event": proof["offers_and_pacer_by_event"],
+            "labelled_episodes": labelled,
+            "labelled_episodes_per_waking_week": per_wk(labelled),
+            "evening_checks": checks, "evening_check_surges_per_waking_week": per_wk(surges_asked),
+            "auto_labels_per_waking_week": per_wk(auto),
+            "missed_episodes_per_waking_week": per_wk(missed),
+            "rejected_events": sum(e.get("rejected_events", 0) for e in ep_rows),
+            "rejected_events_with_offer": sum(e.get("rejected_events_with_offer", 0) for e in ep_rows),
+            "startup_week_max_gate_openings": su_max, "startup_week_people_checked": len(su),
+            "startup_week_people_over": su_over,
+            "startup_week_ok": None if not su or su_max is None else not su_over,
+            "team3_estimate": preset.get("team3_estimate"),
+            "countable_episodes": counted, "missed_episodes": missed,
+            "missed_share": None if counted == 0 else missed / counted,
+            "missed_gate_never_opened": sum(e["missed_gate_never_opened"] for e in ep_rows),
+            "missed_gate_opened": sum(e["missed_gate_opened"] for e in ep_rows),
+            "people": proof["people"], "spread_ok": proof["spread_ok"],
+            "gate_openings_per_waking_hour": proof["gate_openings_per_waking_hour"],
+            "by_dataset": by_ds,
+            "counted": "offers more than 60 min from any marked event, per waking armed hour, before any weekly cap; "
+                       "missed = countable labelled stress episodes with no offer or model pacer start; "
+                       "labels and misses per waking week use all waking armed hours",
+            "misses_note": "The public datasets have no labelled panic attacks, so misses here are missed stress "
+                           "events only, not missed attacks (Team 3, Dec 30)"}
+
+
+class PresetRun:
+    """Scores each gate preset over recordings one at a time, so long replays are not kept."""
+
+    def __init__(self, cfg: Config, presets: dict, limits: dict):
+        self.cfg, self.limits = cfg, limits
+        self.near_s = float(limits.get("T4", {}).get("false_alarm_min_distance_s", EVENT_NEAR_S))
+        self.presets = presets
+        self.cfgs = {n: apply_preset(cfg, p) for n, p in presets.items()}
+        self.t4: dict = {n: [] for n in presets}
+        self.eps: dict = {n: [] for n in presets}
+
+    def add(self, rec: Recording, rep: dict | None = None) -> None:
+        base = config_hash(_cfg_for(rec, self.cfg))
+        for n, pcfg in self.cfgs.items():
+            # reuse the main replay when the preset changes nothing (e.g. one_a_week = defaults)
+            r = rep if rep is not None and config_hash(_cfg_for(rec, pcfg)) == base else replay(rec, pcfg, near_s=self.near_s)
+            self.t4[n] += [x for x in t4_t5_false_alarms(rec, pcfg, r) if x["test"] == "T4"]
+            e = t4_missed_episodes(rec, r, self.limits)
+            e["preset"] = n
+            self.eps[n].append(e)
+
+    def results(self) -> list[dict]:
+        out = [_preset_summary(n, self.presets[n], self.cfgs[n], self.t4[n], self.eps[n], self.limits)
+               for n in self.presets]
+        for n in self.presets:
+            out += self.eps[n]
+        return out
+
+
+def t4_presets(recordings: list[Recording], cfg: Config | None = None, presets: dict | None = None,
+               limits: dict | None = None) -> list[dict]:
+    """Offers per waking week and missed labelled episodes for each gate preset."""
+    run = PresetRun(cfg or Config(), GATE_PRESETS if presets is None else presets, limits or DEFAULT_LIMITS)
+    for rec in recordings:
+        run.add(rec)
+    return run.results()
 
 
 # ---------------------------------------------------------------- T7
@@ -441,12 +653,22 @@ NOT_RUNNABLE = [
 ]
 
 
-def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict | None = None, quick: bool = False) -> dict:
+def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict | None = None, quick: bool = False,
+            presets: dict | None = None) -> dict:
+    """presets: gate presets to score side by side (T4_presets); None skips them."""
     cfg = cfg or Config()
     limits = limits or DEFAULT_LIMITS
     res = {"header": frozen_header(cfg, limits), "results": []}
+    pr = None
+    if presets:
+        pr = PresetRun(cfg, presets, limits)
+        res["header"]["gate_presets"] = {n: {"config_hash": config_hash(c), **presets[n]} for n, c in pr.cfgs.items()}
+    near = float(limits.get("T4", {}).get("false_alarm_min_distance_s", EVENT_NEAR_S))
+    res["header"]["false_alarm_min_distance_s"] = near
     for rec in recordings:
-        rep = replay(rec, cfg)
+        rep = replay(rec, cfg, near_s=near)
+        if pr is not None:
+            pr.add(rec, rep)
         res["results"] += t1_beats(rec, cfg)
         res["results"] += t2_safety_under_motion(rec, cfg, rep)
         res["results"] += t4_t5_false_alarms(rec, cfg, rep)
@@ -459,6 +681,8 @@ def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict
         elif not quick:
             res["results"] += t7_signal_loss(rec, cfg)
     res["results"].append(t4_offer_rate_proof(res["results"], limits))
+    if pr is not None:
+        res["results"] += pr.results()
     res["results"] += NOT_RUNNABLE
     res["pass"] = judge(res["results"], limits)
     return res
@@ -481,6 +705,14 @@ def judge(results: list[dict], limits: dict) -> dict:
                                    "shows_under_1_per_day": r["shows_under_1_per_day"],
                                    "people": r["people"], "spread_ok": r["spread_ok"],
                                    "gate_openings_per_waking_hour": r["gate_openings_per_waking_hour"]}
+        if r.get("test") == "T4_presets":
+            verdict.setdefault("T4_presets", {})[r["preset"]] = {
+                "target_offers_per_week": r["target_offers_per_week"], "waking_hours": r["waking_hours"],
+                "offers_per_waking_week": r["offers_per_waking_week"],
+                "upper95_offers_per_week": r["upper95_offers_per_week"], "shows_under_target": r["shows_under_target"],
+                "enough_hours": r["enough_hours"], "missed_episodes": r["missed_episodes"],
+                "countable_episodes": r["countable_episodes"], "startup_week_ok": r["startup_week_ok"],
+                "labelled_episodes_per_waking_week": r["labelled_episodes_per_waking_week"]}
     verdict["note"] = ("T1 and T4 are reported, not judged here: T1 needs pyPPG, T4's limit applies to the nurses' data. "
                        "T4_proof shows whether the recordings are long enough to show under 1 unneeded offer a week.")
     return verdict

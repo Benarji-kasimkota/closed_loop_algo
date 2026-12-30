@@ -197,6 +197,27 @@ Team 3:
 
 All numbers are placeholders for the teams (docs/PARAMETERS.md).
 
+### 5.10 Phase B day 4: gate presets, labelling and the breathing cue (Teams 1, 2 and 3, Dec 30)
+
+Everything here is the teams' modelled, untested numbers, kept in the config.
+
+Team 3, gate presets (`presets.py`). The config defaults are still v0.2's gate, so a preset has to be chosen (`apply_preset`, or `--gate-preset` in the runner):
+- **one_a_week**: heart rate at least 20 bpm and 3 SD above resting, held in 8 of the last 10 minutes, no steps for 15 minutes before, awake. Tuned so the start-up week has no gate openings. Team 3's estimate: about 1 unneeded offer a week, catching 10-20% of attacks.
+- **one_a_day**: at least 12 bpm and 2 SD above resting, 4 of 5 minutes, no steps for 10 minutes before, awake. At most 7 openings in the start-up week. Estimate: about 7 a week, catching 25-35%.
+- Both keep the always-on one-tap "start pacer" button. A wearer's start is marked `started_by: "wearer"` and never counted as an offer.
+- New gate settings: `two_check.gate_min_rise_bpm` (above the resting HR from the baseline; the gate stays shut until there is one), `gate_window_s` (defaults to the short window), `gate_no_steps_before_s` ("steps" = the ACTIVE motion class).
+- Presets can be loaded from a JSON file; a file preset with a built-in's name replaces it.
+
+Team 1, labelling (`labels.py`):
+- **One label format**: four choices (sudden fear, stress, body, not sure), the episode's time, the answer's time, and its source (after an episode, evening check, check-in, recovery, or automatic). Older keys are accepted and stored as their new choice; the raw answer is kept. Three skippable symptom questions (heart, breath, dizzy) follow a sudden-fear tap only.
+- **Automatic labels**: a heart-rate surge at rest (z 2 or more for at least a minute) with movement in the 5 minutes before or during it is labelled "body"; one mostly in sleep is marked "sleep". By default these do not train the personal model or count toward the 10 labels (`labels.auto_labels_train`).
+- **Evening check**: once a day after 8 PM, one prompt with a tap for each of the day's top 3 unexplained surges. It never vibrates and is not an offer, so it does not count toward the false-alarm limit. No surges, no prompt. If the answer rate falls by more than 10 points from one week to the next, it moves to every other day.
+- **Progress** toward the 10 labels the personal model needs (`ClosedLoop.label_progress`), and an adjustable vibration strength sent with every tap and pacer (`ClosedLoop.set_vibration_strength`).
+
+Team 2, breathing cue v0.1 (`action.pacer_mode = "ramp"`, lab only; the `BREATHING_CUE_V0_1` settings): an LRA motor through a DRV2605L, streamed for smooth ramps, at the wearer's strength. It starts about 30% below the current breathing rate (10 a minute if unknown), steps down 1 a minute to 6, never below 5.5. Equal inhale and exhale with no holds; vibration rises on the inhale and falls on the exhale, with a 300 ms gap at each turn; 5 minutes; tap to stop; stops if arousal rises. `ramp_schedule` gives the minute-by-minute plan.
+
+Team 2 also asked to pause pulse scoring while the motor runs (`action.pause_pulse_scoring_during_cue`). It is off by default because the pause also hides heart rate from the stop-if-arousal-rises check; safety rules still see the pulse either way. This is an open question.
+
 ## 6. What is not in this draft
 
 - No real data in the repo. The harness loads public datasets that you download yourself.

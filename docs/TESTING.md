@@ -73,6 +73,15 @@ How offers are scored on these recordings (Team 2 13, Team 3 Dec 29):
 - Gate openings per waking hour are reported per person and in total, since Team 3 expects the gate, not the long check, to decide how often the two-check method offers. The gate's settings (`two_check.gate_hr_z`, `gate_share`, `short_window_s`) are in the config.
 - The proof row reports both targets: 336 waking hours with zero unneeded offers shows under 1 a week; 48 waking hours (three 16-hour days) shows under 1 a day. It also needs at least 10 people, with no one person over a fifth of the hours (a developer placeholder).
 
+### Gate presets and false alarms (Dec 30, Teams 2 and 3)
+
+- **False alarm**: an offer more than 60 minutes from any marked or flagged event (`T4.false_alarm_min_distance_s`, fixed before any run). Offers inside an event, within 60 minutes of one, or inside an event the nurse rejected are reported beside the count, not in it. The rejected nurse-stress events are their own group, the closest thing the public data has to known false alarms.
+- **Wearer starts** of the pacer are left out of every offer count.
+- **Presets report** (`T4_presets`, first in the summary): for each preset, unneeded offers per waking week with an upper 95% bound, whether that shows under the target, the hours needed to prove it, labelled stress episodes and missed episodes (with no offer or model pacer start from the episode's start to 10 minutes after it) per waking week, evening-check surges and automatic labels per waking week, rejected events with an offer, and gate openings in each person's start-up week (the first 7 days once offers are possible) against the preset's limit. Results are split by dataset; Exam Stress checks that offers appear under real stress and is not a false-alarm source.
+- **Misses are stress-event misses only.** The public datasets have no labelled panic attacks; real misses need the pilot (about 100 attacks).
+- BIG IDEAS is expected at version 1.1.3; a note is added when the folder name shows another version. The nurse dataset's licence is CC0, still read only from your own download.
+- `--no-presets` skips the presets; `--presets-file` loads your own; `--gate-preset` runs the main tests with one preset. Each preset adds one replay, so a run with both takes about 3 times as long.
+
 Runtime: replay takes about 23 ms per 10-second step on this computer, so about 200 seconds per person-day; ADARP alone is roughly 2 to 3 hours.
 
 What a pass can show and what it can't: see Team 3 11.4. A pass means ready for the pilot, not that the device detects panic.

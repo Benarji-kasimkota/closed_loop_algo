@@ -195,13 +195,25 @@ class TwoCheck:
         self.last_result: TwoCheckResult | None = None
         self.last_pass_t: float | None = None
         self.results: list[TwoCheckResult] = []
+        self.last_steps_t = float("-inf")  # last window with walking motion (Team 3 day 4)
+        self.resting_hr: float | None = None
 
     # ------------------------------------------------------------------
-    def push(self, f: Features, hr_z: float | None) -> None:
-        """Record one judged window. Poor and active windows are left out."""
-        keep_s = 2 * self.cfg.short_window_s + 2 * self.cfg.reading_s
+    @property
+    def gate_window_s(self) -> float:
+        return self.cfg.gate_window_s or self.cfg.short_window_s
+
+    def push(self, f: Features, hr_z: float | None, resting_hr: float | None = None) -> None:
+        """Record one judged window. Poor and active windows are left out.
+
+        resting_hr is the wearer's baseline heart rate, for the gate's bpm floor."""
+        keep_s = max(2 * self.cfg.short_window_s, self.gate_window_s) + 2 * self.cfg.reading_s
         while self.entries and self.entries[0].t < f.t_end - keep_s:
             self.entries.popleft()
+        if resting_hr is not None:
+            self.resting_hr = float(resting_hr)
+        if f.motion == MotionClass.ACTIVE:
+            self.last_steps_t = f.t_end
         if f.hr is None or not f.hr_ok or f.signal_grade == "poor" or f.motion == MotionClass.ACTIVE:
             return
         self.entries.append(_Entry(f.t_end, float(f.hr), hr_z, f.motion == MotionClass.STILL, not f.asleep))
@@ -218,14 +230,21 @@ class TwoCheck:
     # ------------------------------------------------------------------
     def _gate(self, now: float) -> bool:
         c = self.cfg
-        new = _readings(self.entries, now - c.short_window_s, now, c.reading_s)
+        if c.gate_no_steps_before_s > 0 and now - self.last_steps_t < c.gate_no_steps_before_s + self.gate_window_s:
+            return False  # steps inside the gate's stretch or the quiet span before it
+        new = _readings(self.entries, now - self.gate_window_s, now, c.reading_s)
         if len(new) < c.min_readings:
+            return False
+        rest = self.resting_hr
+        if c.gate_min_rise_bpm > 0 and rest is None:
             return False
 
         def raised(es) -> bool:
             zs = [e.z for e in es if e.z is not None]
             ok = all(e.still and (e.awake or not c.gate_needs_awake) for e in es)
-            return ok and bool(zs) and float(np.median(zs)) >= c.gate_hr_z
+            if not (ok and zs and float(np.median(zs)) >= c.gate_hr_z):
+                return False
+            return c.gate_min_rise_bpm <= 0 or float(np.median([e.hr for e in es])) - rest >= c.gate_min_rise_bpm
 
         flags = [raised(es) for _, _, es in new]
         return flags[-1] and sum(flags) / len(flags) >= c.gate_share

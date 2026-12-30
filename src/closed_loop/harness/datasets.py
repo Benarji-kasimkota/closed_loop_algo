@@ -5,9 +5,9 @@ All four use the Empatica E4 (BVP 64 Hz, EDA 4 Hz, skin temperature 4 Hz, accele
 Check each dataset's licence before use:
 
 * ADARP (Zenodo 6640290, Sah et al. 2022): CC BY 4.0.
-* Nurse stress (Dryad 10.5061/dryad.5hqbzkh6f, Hosseini et al. 2022): no licence shown on
-  the Dryad page, and the paper says "available upon request". Read it locally; don't
-  commit, share or redistribute copies.
+* Nurse stress (Dryad 10.5061/dryad.5hqbzkh6f, Hosseini et al. 2022): CC0 (Team 2, Dec 30,
+  correcting Dec 29's "no licence shown"). Still read from your own download only; this
+  repo keeps no copies.
 * BIG IDEAS Lab Glycemic Variability (PhysioNet): Open Data Commons Attribution 1.0.
 * Wearable Exam Stress (PhysioNet): Open Data Commons Attribution 1.0.
 
@@ -19,8 +19,9 @@ What each loader does:
 * sets the local clock where the dataset says where it was recorded, so a long recording
   runs as long-wear (real baseline, no seed);
 * marks labelled stress (`Recording.events`): button presses, nurse-confirmed stress
-  episodes, exams. The harness scores an offer inside a marked event, within an hour of
-  one, or far from any, and only offers outside events count as unneeded.
+  episodes, exams; nurse-rejected episodes are kept as "confirmed_calm". The harness scores
+  an offer inside a marked stress event, within an hour of one, within an hour of a rejected
+  episode, or far from all of them; only far offers count as unneeded (Team 2 14, Dec 30).
 
 Layouts checked on Dec 29, 2026 from each dataset's page; where a page did not say, the
 loader looks for the usual E4 files anywhere under the folder you give and says so in
@@ -327,7 +328,9 @@ def load_nurse(root: str | Path, survey: str | Path | None = None, utc_offset_h:
                max_gap_s: float = 3 * 86400.0, sleep_rule: bool = True) -> list[Recording]:
     """Nurse stress (Hosseini 2022): ROOT/<nurse id>/ with that nurse's E4 sessions (folders
     or zips), and SurveyResults.xlsx (or a CSV export) at ROOT or passed as `survey`.
-    Do not commit or share copies: no licence is shown."""
+    CC0 (Team 2, Dec 30); still read from your own download only, with no copies in the repo.
+    Episodes the nurse rejected (stress level 0) stay as their own group, "confirmed_calm":
+    Team 2 14 calls them the closest thing to known false alarms."""
     root = Path(root)
     survey = Path(survey) if survey else next((p for p in (root / "SurveyResults.xlsx", root / "SurveyResults.csv")
                                                 if p.exists()), None)
@@ -340,7 +343,7 @@ def load_nurse(root: str | Path, survey: str | Path | None = None, utc_offset_h:
         rec.events = nurse_events(rows, person.name, rec.start_unix, utc_offset_h)
         if not rows:
             rec.notes.append("no survey file: stress events not marked")
-        rec.notes.append("licence not shown: local use only, no copies")
+        rec.notes.append("CC0; read from the local download only, no copies in the repo")
         out.append(_finish(rec, sleep_rule))
     return out
 
@@ -385,14 +388,24 @@ def _grid(t: np.ndarray, x: np.ndarray, t0: float, fs: float, n: int) -> np.ndar
     return out
 
 
+BIG_IDEAS_VERSION = "1.1.3"  # Team 2 14 (Dec 30): the PhysioNet version to expect
+
+
 @register("big_ideas")
 def load_big_ideas(root: str | Path, sleep_rule: bool = True, max_days: float = 12.0) -> list[Recording]:
     """BIG IDEAS Lab Glycemic Variability: ROOT/001 ... ROOT/016, each with ACC.csv, BVP.csv,
     EDA.csv, TEMP.csv ('Timestamp', 'Value' or X, Y, Z). No stress labels, so no events.
     Timestamps are date-shifted for privacy; the time of day is read as local time, which
-    the dataset page does not confirm. Large: BVP alone is about 50 million rows a person."""
+    the dataset page does not confirm. Large: BVP alone is about 50 million rows a person.
+    Team 2 expects version 1.1.3; a folder whose path names another version gets a note."""
     root = Path(root)
     out = []
+    m = re.search(r"(\d+\.\d+\.\d+)", str(root.resolve()))
+    version_note = None
+    if m is None:
+        version_note = f"version not in the folder name; Team 2 expects {BIG_IDEAS_VERSION}"
+    elif m.group(1) != BIG_IDEAS_VERSION:
+        version_note = f"folder says version {m.group(1)}; Team 2 expects {BIG_IDEAS_VERSION}"
     for person in sorted(p for p in root.iterdir() if p.is_dir() and (p / "BVP.csv").exists()):
         tb, bvp = _read_timestamp_csv(person / "BVP.csv", 1)
         ta, acc = _read_timestamp_csv(person / "ACC.csv", 3)
@@ -417,6 +430,8 @@ def load_big_ideas(root: str | Path, sleep_rule: bool = True, max_days: float = 
         rec.local_start_s = float(t0 % 86400.0)
         rec.notes += [f"accelerometer read as {unit}", "time of day read as local; dates are shifted",
                       "no stress labels: every offer counts as unneeded"]
+        if version_note:
+            rec.notes.append(version_note)
         out.append(_finish(rec, sleep_rule))
     return out
 

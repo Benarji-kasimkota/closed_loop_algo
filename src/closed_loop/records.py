@@ -112,6 +112,9 @@ class Command(str, Enum):
     SHOW_CALL_BUTTON = "show_call_button"
     MESSAGE_TRUSTED_CONTACT = "message_trusted_contact"
     START_COUNTDOWN = "start_countdown"
+    # Phase B day 4 (Team 1): labelling
+    PHONE_EVENING_CHECK = "phone_evening_check"
+    PHONE_SYMPTOM_QUESTION = "phone_symptom_question"
     STOP_COUNTDOWN = "stop_countdown"
     CALL_EMERGENCY = "call_emergency"
 
