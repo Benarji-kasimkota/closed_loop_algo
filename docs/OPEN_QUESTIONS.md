@@ -119,3 +119,21 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 1. The effective-count correction estimates r from 10 readings, which is noisy; r is clipped to 0-0.95. Would you rather estimate r once per person from their baseline?
 2. The top-1% long check needs at least 100 baseline readings per time-of-day bin. Is a smaller bin count acceptable early on, or should it fall back to the rank test?
 3. Do the new defaults (autocorrelation and top 1%) change your estimate of 2-50 unneeded offers a waking week? The public-data run on bennu's laptop will give counts.
+
+## Day 4 questions (Dec 30)
+
+### For Team 1 (Psychology)
+1. Wording: your day 4 list says "panic or fear", but your earlier rule kept "panic" out of what the wearer reads. The draft shows "A sudden wave of fear" and stores it as sudden_fear. Which wording do you want?
+2. Should automatic "body" labels train the personal model or count toward the 10? The draft says no for both.
+3. "Answers drop by more than about 10%" is read as 10 percentage points, week on week, once a week has at least 3 evening checks. Did you mean that, or 10% of the earlier rate?
+4. An evening check with no unexplained surges sends nothing. Should it still send a short "anything today?" tap?
+
+### For Team 2 (Sensing and touch therapy)
+1. Pausing pulse scoring while the motor runs also hides heart rate from the cue monitor, so "stop if arousal rises" cannot see a rise. The pause is off by default and on in the cue preset. Should the monitor use EDA or a tap while the motor runs, or should the motor pause briefly for a pulse reading?
+2. The 60-minute window counts from the edges of each marked event. Should a flagged-but-rejected event block the 60 minutes around it too? The draft says yes.
+
+### For Team 3 (Algorithm)
+1. "Start-up week" is read as the first 7 days once offers are possible (after the 7-day baseline), since the gate cannot open before that. Did you mean the wearer's first week instead?
+2. "Steps" is read as the ACTIVE motion class. Should light movement count too?
+3. A missed episode is one with no offer or model pacer start from its start to 10 minutes after it. Is that the window you want?
+4. Should one preset become the default once bennu chooses, or stay opt-in?

@@ -33,7 +33,7 @@ import numpy as np
 from .config import PersonalizeConfig
 
 AROUSAL = {"sudden_fear", "dizzy_or_short_of_air", "stress", "stressed"}
-NOT_AROUSAL = {"exercise", "exercising", "fine"}
+NOT_AROUSAL = {"exercise", "exercising", "fine", "body"}
 PANIC_LIKE = {"sudden_fear", "dizzy_or_short_of_air"}
 FEATURES = ("hr", "ln_rmssd", "breathing_rate", "eda_tonic", "eda_scr_per_min", "skin_temp_c", "motion_intensity")
 

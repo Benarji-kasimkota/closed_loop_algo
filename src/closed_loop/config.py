@@ -171,6 +171,12 @@ class ActionConfig:
     panic_history_level1_silent: bool = True
     # Team 1, Phase B day 3: the pacer's pulse runs about 20% below the wearer's resting heart rate
     pacer_pulse_frac_of_resting_hr: float = 0.8
+    # Team 1, Phase B day 4: vibration strength the wearer can adjust (0 to 1 of the motor's range)
+    vibration_strength: float = 0.6
+    vibration_strength_min: float = 0.1
+    vibration_strength_max: float = 1.0
+    # Team 3 day 4: an always-on one-tap "start pacer" for the wearer; it never counts as an offer
+    wearer_pacer_button: bool = True
     # Team 1 day 3: watch arousal while the cue runs and stop or switch it if arousal rises
     # (relaxation-induced anxiety in about 15-53%). "off", "stop" or "switch".
     cue_monitor: str = "switch"
@@ -181,6 +187,20 @@ class ActionConfig:
     recovery_log_s: float = 1800.0
     recovery_reading_s: float = 60.0
     recovery_taps_at_s: tuple = (0.0, 600.0)
+    # Team 2, Phase B day 4: breathing cue v0.1 (lab only). pacer_mode "ramp" uses these:
+    # start about 30% below the current breathing rate (or 10 a minute if unknown), step
+    # down 1 a minute to pacer_target_bpm, never below the floor; equal inhale and exhale,
+    # no holds; vibration rises on the inhale and falls on the exhale, with a short gap at
+    # each turn; an LRA motor driven by a DRV2605L in streaming mode for smooth ramps.
+    pacer_start_below_frac: float = 0.3
+    pacer_start_default_bpm: float = 10.0
+    pacer_start_max_bpm: float = 20.0
+    pacer_floor_bpm: float = 5.5
+    pacer_turn_gap_ms: float = 300.0
+    pacer_motor: str = "LRA, DRV2605L streamed"
+    # Team 2 day 4: the motor spoils the wrist pulse, so detection, baseline, the two checks and
+    # the cue monitor's heart-rate reading pause while the cue runs. Safety rules keep their reading.
+    pause_pulse_scoring_during_cue: bool = False
 
 
 @dataclass(frozen=True)
@@ -225,6 +245,12 @@ class TwoCheckConfig:
     gate_hr_z: float = 2.0
     gate_share: float = 0.8
     gate_needs_awake: bool = True
+    # Team 3, Phase B day 4: the gate also needs a rise in bpm above resting heart rate,
+    # judged over its own stretch, with no steps for a while before. Defaults keep v0.2:
+    # no bpm floor, the short window's stretch, no step check.
+    gate_min_rise_bpm: float = 0.0
+    gate_window_s: float | None = None  # None = short_window_s
+    gate_no_steps_before_s: float = 0.0
     short_window_s: float = 300.0
     reading_s: float = 60.0
     min_readings: int = 4
@@ -244,6 +270,29 @@ class TwoCheckConfig:
     retest_s: float = 600.0
     pass_hold_s: float = 600.0
     apply_to_level2: bool = False
+
+
+@dataclass(frozen=True)
+class LabelConfig:
+    """Team 1, Phase B day 4: low-burden labelling for about 100 personal episodes.
+
+    One label format everywhere: four choices, the time, and where the label came from.
+    An evening check asks one tap for each of the day's top unexplained surges; it does not
+    vibrate and does not count toward the false-alarm limit. Surges explained by movement
+    are labelled "body" automatically, and surges in sleep are marked as sleep.
+    """
+
+    evening_check: bool = True
+    evening_hour: float = 20.0
+    evening_top_n: int = 3
+    surge_hr_z: float = 2.0
+    surge_min_s: float = 60.0
+    surge_motion_lookback_s: float = 300.0
+    auto_labels: bool = True
+    auto_labels_train: bool = False
+    answer_drop: float = 0.10
+    answer_rate_min_prompts: int = 3
+    symptom_questions: bool = True
 
 
 @dataclass(frozen=True)
@@ -279,6 +328,7 @@ class Config:
     escalation: EscalationConfig = field(default_factory=EscalationConfig)
     two_check: TwoCheckConfig = field(default_factory=TwoCheckConfig)
     personalize: PersonalizeConfig = field(default_factory=PersonalizeConfig)
+    labels: LabelConfig = field(default_factory=LabelConfig)
 
 
 T3 = "Team 3 review, section 6"
@@ -358,7 +408,7 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "action.pacer_inhale_s": ("published", "You et al. 2021 (6 breaths/min); Team 3 6.5"),
     "action.pacer_exhale_s": ("published", "You et al. 2021; Team 3 6.5"),
     "action.pacer_min_minutes": ("team-default", T3 + " 6.5 (at least 5 min)"),
-    "action.pacer_mode": ("needs-review", "Team 3 open question to Team 1: start near current rate and slow down? PIV pacer personalised 5-9 breaths/min (Miri 2020)"),
+    "action.pacer_mode": ("needs-review", "Team 3 open question to Team 1: start near current rate and slow down? PIV pacer personalised 5-9 breaths/min (Miri 2020). 'ramp' = Team 2 breathing cue v0.1 (Phase B day 4, Dec 30, lab only)"),
     "action.pacer_target_bpm": ("published", "You et al. 2021"),
     "action.pacer_pulse_frac_of_resting_hr": ("needs-review", "Team 1, Phase B day 3 (Dec 29): pacer pulse about 20% below resting heart rate (slow haptic heartbeat, Costa et al. 2016 and 2019)"),
     "action.cue_monitor": ("needs-review", "Team 1, Phase B day 3 (Dec 29): monitor arousal while the cue runs; stop or switch it if arousal rises (relaxation-induced anxiety in about 15-53%)"),
@@ -417,6 +467,17 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "safety.trembling_confirm_s": ("needs-review", "Team 2 sensing doc section 12 (Phase B day 2): a peak heart rate from a trembling window counts only if the next minute agrees"),
     "safety.weak_pulse_drop": ("needs-review", "Team 3 6.1: log a sudden fall in accepted beats while still, never treat it as normal; size is a developer guess"),
     "safety.weak_pulse_floor": ("needs-review", "Developer guess, as above"),
+    "action.vibration_strength": ("needs-review", "Team 1, Phase B day 4 (Dec 30): vibration strength the wearer can change; 0.6 of the motor's range is a developer guess for Team 2"),
+    "action.vibration_strength_min": ("developer", "Developer guess: lowest strength the wearer can pick, so a cue is still felt; the cue can be switched off separately"),
+    "action.vibration_strength_max": ("device", "Top of the motor's range"),
+    "action.wearer_pacer_button": ("team-default", "Team 3, Phase B day 4 (Dec 30): an always-on one-tap start pacer in both presets; a wearer's start is never counted as an offer"),
+    "action.pacer_start_below_frac": ("team-default", "Team 2, Phase B day 4 (Dec 30), sensing doc section 14: breathing cue v0.1 starts about 30% below the current breathing rate"),
+    "action.pacer_start_default_bpm": ("team-default", "Team 2, Phase B day 4 (Dec 30), sensing doc section 14: start at 10 breaths a minute when the current rate is unknown"),
+    "action.pacer_start_max_bpm": ("developer", "Developer guess: never start faster than 20 a minute (as step_down mode)"),
+    "action.pacer_floor_bpm": ("team-default", "Team 2, Phase B day 4 (Dec 30), sensing doc section 14: never below 5.5 breaths a minute"),
+    "action.pacer_turn_gap_ms": ("team-default", "Team 2, Phase B day 4 (Dec 30), sensing doc section 14: 300 ms gap at each turn between inhale and exhale"),
+    "action.pacer_motor": ("device", "Team 2, Phase B day 4 (Dec 30), sensing doc section 14: LRA motor with a DRV2605L driver in streaming mode, for smooth ramps"),
+    "action.pause_pulse_scoring_during_cue": ("needs-review", "Team 2, Phase B day 4 (Dec 30), sensing doc section 14: pause pulse scoring while the motor runs. Off by default here because it also blinds the cue monitor's heart-rate check (Team 1 day 3); Teams 1 and 2 to decide"),
     "action.max_gentle_offers_per_week": ("needs-review", "Team 3 11.3 and 12.4: at most one gentle offer a week (disputed: Sense2Stop used one a day); Team 1 and the PI decide; None turns the cap off for testing"),
     "action.panic_history_pacer_mode": ("team-default", "Team 3 6.5: step-down pacer by default for people with a panic disorder history"),
     "action.panic_history_level1_silent": ("team-default", "Team 3 6.5: silent Level 1 by default for people with a panic disorder history (Ehlers 1988)"),
@@ -433,6 +494,17 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "escalation.settle_rule": ("needs-review", "Team 1, Phase B day 3 (Dec 29): settled check = the person's tap first, then heart rate trending toward their baseline; heart rate need not be back within 10 min"),
     "escalation.settle_trend_window_s": ("needs-review", "Developer guess: the trend is the slope of heart rate over the last 5 minutes"),
     "escalation.settle_max_slope_bpm_per_min": ("needs-review", "Developer guess: flat or falling counts as trending toward baseline"),
+    "labels.evening_check": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): one daily prompt with a tap for each of the day's top unexplained surges; no vibration, not counted toward the false-alarm limit"),
+    "labels.evening_hour": ("developer", "Developer guess: 8 PM local; Team 1 to set or let the wearer choose"),
+    "labels.evening_top_n": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): the day's top 2 to 3 unexplained surges"),
+    "labels.surge_hr_z": ("developer", "Developer guess: a surge for the evening check is heart rate at least 2 SD above baseline (the v0.2 gate level), so surges are found whichever gate preset runs"),
+    "labels.surge_min_s": ("developer", "Developer guess: a surge lasts at least 1 min"),
+    "labels.surge_motion_lookback_s": ("developer", "Developer guess: movement in the 5 min before or during a surge explains it"),
+    "labels.auto_labels": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): movement-explained surges are labelled 'body' and sleep surges are marked as sleep, automatically"),
+    "labels.auto_labels_train": ("developer", "Developer choice: automatic labels are kept but do not train the personal model or count toward its 10 labels until Team 1 says so"),
+    "labels.answer_drop": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): if a wearer's answers drop by more than about 10% in a week, switch the evening check to every other day; read here as 10 percentage points, week on week"),
+    "labels.answer_rate_min_prompts": ("developer", "Developer guess: a week needs at least 3 evening checks before its answer rate is compared"),
+    "labels.symptom_questions": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): three skippable symptom questions, only after a sudden-fear tap"),
     "personalize.enabled": ("needs-review", "Team 1, Phase B day 3 (Dec 29): personalize in three steps (baseline, personal model of all labelled arousal, panic weighting later)"),
     "personalize.min_labelled_events": ("team-default", "Team 1, Phase B day 3 (Dec 29): personal model after about 10 labelled events (personal model with about 10 windows beat generic, 61.6 vs 42.5%)"),
     "personalize.holdout_frac": ("developer", "Developer choice: the newest 30% of labels are held out to compare personal and generic"),
@@ -445,6 +517,9 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "two_check.enabled": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): offer the pacer only when the short and long comparisons agree at rest; untested, so the teams decide whether it stays on"),
     "two_check.gate_hr_z": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): cheap gate = raised heart rate at rest; how raised is a developer guess"),
     "two_check.gate_share": ("developer", "Developer guess: share of the gate stretch's readings that must be raised, so one low reading does not close it"),
+    "two_check.gate_min_rise_bpm": ("needs-review", "Team 3, Phase B day 4 (Dec 30, modelled, untested): the gate needs heart rate this many bpm above resting as well as gate_hr_z SD; 20 for the 1-a-week preset, 12 for 1 a day; 0 = off (v0.2)"),
+    "two_check.gate_window_s": ("needs-review", "Team 3 day 4: the stretch the gate judges, 10 min (8 of 10 raised) for 1 a week, 5 min (4 of 5) for 1 a day; None = short_window_s (v0.2)"),
+    "two_check.gate_no_steps_before_s": ("needs-review", "Team 3 day 4: no steps (walking motion) for 15 min (1 a week) or 10 min (1 a day) before the gate can open; 0 = off (v0.2)"),
     "two_check.gate_needs_awake": ("developer", "Developer choice: an offer during sleep would not be seen; Team 1 to say whether early-night surges should be tested too"),
     "two_check.short_window_s": ("needs-review", "Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): newest window against the one just before it (Cheng et al. 2019); 5 min is a developer guess"),
     "two_check.reading_s": ("developer", "Developer choice: one heart-rate reading per minute, so overlapping 60 s windows are not counted as separate evidence (Team 3: overlapping windows make false alarms clump)"),

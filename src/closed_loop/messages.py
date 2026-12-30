@@ -61,18 +61,46 @@ MESSAGES: dict[str, str] = {
     # Phase B day 3 (Team 1): recovery taps at the cue's end and 10 minutes later.
     "recovery_tap": "How do you feel compared with before?",
     "recovery_tap_later": "Ten minutes on: how do you feel compared with before?",
+    # Phase B day 4 (Team 1): one evening prompt, a tap for each of the day's top surges.
+    "evening_check": "A quick look back at today: your heart rate went up at these times. What was each one?",
+    "evening_check_surge": "Around {time}",
+    # Team 1 day 4: three skippable questions, only after a sudden-fear tap. Placeholder wording for Team 1.
+    "symptom_heart": "Did your heart race or pound? (You can skip this.)",
+    "symptom_breath": "Was it hard to breathe, or did you feel like choking? (You can skip this.)",
+    "symptom_dizzy": "Did you feel dizzy, shaky or not quite real? (You can skip this.)",
+    # Team 1 day 4: progress toward the 10 labels a personal model needs.
+    "label_progress": "{count} of {needed} answers so far. With {needed}, the watch can start learning your own patterns.",
+    "label_progress_done": "Thanks: you've given enough answers for the watch to start learning your own patterns.",
 }
 
 # Recovery tap answers (Team 1 day 3); keys are internal.
 RECOVERY_OPTIONS = ("calmer", "about_the_same", "worse")
 
-# Shown on the label tap. Keys are internal labels; the wearer sees the text.
+# Shown on every label tap (Team 1 day 4: one format everywhere, four choices).
+# Keys are internal labels; the wearer sees the text. Team 1 named the first choice
+# "panic or fear"; the wording here keeps the earlier rule that the watch never says panic.
 LABEL_OPTIONS = (
     ("sudden_fear", "A sudden wave of fear"),
-    ("dizzy_or_short_of_air", "Dizzy, choking or short of air"),
     ("stress", "Stress"),
-    ("exercise", "Exercise"),
-    ("something_else", "Something else"),
+    ("body", "Something physical, like exercise, coffee or feeling ill"),
+    ("not_sure", "Not sure"),
+)
+
+# Older label keys (v0.2 and the check-in) and the choice each one becomes.
+LEGACY_LABELS = {
+    "dizzy_or_short_of_air": "sudden_fear",
+    "exercise": "body",
+    "exercising": "body",
+    "something_else": "not_sure",
+    "stressed": "stress",
+    "fine": "not_sure",
+}
+
+# Asked one at a time after a sudden-fear tap; every one can be skipped.
+SYMPTOM_QUESTIONS = (
+    ("heart", "symptom_heart"),
+    ("breath", "symptom_breath"),
+    ("dizzy", "symptom_dizzy"),
 )
 
 # Contact messages go to another person; the wearer's own rules still apply to them.

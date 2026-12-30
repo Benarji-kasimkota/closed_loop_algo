@@ -24,6 +24,8 @@ src/closed_loop/
   two_checks.py      Team 3's two checks (just changed? unusual for this person?) before a gentle offer
   actions.py         haptic tap and breathing pacer
   recovery.py        watching the cue while it runs, and the 30-minute recovery log after it
+  presets.py         Team 3's two gate presets (1 unneeded offer a week, 1 a day) and Team 2's breathing cue v0.1
+  labels.py          one label format, automatic labels, the evening check and progress toward 10 labels
   personalize.py     three-step personalizing: baseline, personal model once it beats generic, panic weighting later
   messages.py        every word the wearer sees
   classifier.py      label store and the hard rules a personal model must keep

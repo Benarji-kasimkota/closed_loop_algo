@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 
 from closed_loop.config import Config
+from closed_loop.presets import GATE_PRESETS, apply_preset, get_preset, load_presets
 from closed_loop.harness import loaders, runner
 
 
@@ -61,6 +62,9 @@ def summary_md(res: dict) -> str:
     by_test: dict = {}
     for r in res["results"]:
         by_test.setdefault(r["test"], []).append(r)
+    if "T4_presets" in by_test:
+        lines += presets_md(by_test.pop("T4_presets"))
+        by_test.pop("T4_episodes", None)
     for test in sorted(by_test, key=lambda t: (len(t), t)):
         rows = by_test[test]
         lines.append(f"## {test}")
@@ -85,6 +89,29 @@ def summary_md(res: dict) -> str:
     return "\n".join(lines)
 
 
+def _f(v, nd=2):
+    return "" if v is None else f"{v:.{nd}f}" if isinstance(v, float) else str(v)
+
+
+def presets_md(rows: list) -> list[str]:
+    lines = ["## Gate presets (T4_presets)", "",
+             "Offers outside labelled stress per waking week, before any weekly cap, and labelled "
+             "episodes with no offer. Settings are placeholders until Team 3 reports.", "",
+             "| preset | target a week | waking h | offers | offers a waking week | upper 95% a week | "
+             "shows under target | hours needed | missed / countable episodes | gate never opened | people |",
+             "|" + "---|" * 11]
+    for r in rows:
+        lines.append(f"| {r['preset']} | {_f(r['target_offers_per_week'], 0)} | {_f(r['waking_hours'], 1)} | "
+                     f"{r['gentle_offers']} | {_f(r['offers_per_waking_week'])} | {_f(r['upper95_offers_per_week'])} | "
+                     f"{r['shows_under_target']} | {_f(r['hours_needed_at_zero_offers'], 0)} | "
+                     f"{r['missed_episodes']} / {r['countable_episodes']} | {r['missed_gate_never_opened']} | {r['people']} |")
+    lines.append("")
+    for r in rows:
+        lines.append(f"- **{r['preset']}:** " + ", ".join(f"{k} = {v}" for k, v in r["settings"].items()))
+    lines.append("")
+    return lines
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--wesad", type=Path)
@@ -98,13 +125,21 @@ def main() -> None:
     ap.add_argument("--limits", type=Path, help="JSON pass limits (default: Team 3 placeholders)")
     ap.add_argument("--subjects", nargs="*", help="only these subject ids, e.g. S2 S3")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--no-presets", action="store_true",
+                    help="skip the gate-preset report (it replays each recording once more for 1 a day)")
+    ap.add_argument("--presets-file", type=Path,
+                    help="JSON gate presets (same shape as closed_loop.presets.GATE_PRESETS); replaces built-ins of the same name")
+    ap.add_argument("--gate-preset", help="run the main tests with this preset applied, e.g. one_a_day")
     a = ap.parse_args()
     if a.list:
         for name, fn in sorted(loaders.LOADERS.items()):
             print(f"{name}: {(fn.__doc__ or '').strip().splitlines()[0] if fn.__doc__ else ''}")
         return
 
+    presets = None if a.no_presets else (load_presets(a.presets_file) if a.presets_file else GATE_PRESETS)
     cfg = Config()
+    if a.gate_preset:
+        cfg = apply_preset(cfg, get_preset(a.gate_preset, presets or GATE_PRESETS))
     limits = json.loads(a.limits.read_text()) if a.limits else runner.DEFAULT_LIMITS
     run_dir = a.out / time.strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -125,7 +160,7 @@ def main() -> None:
         raise SystemExit("no recordings found")
     print(f"{len(recs)} recordings: " + ", ".join(f"{r.dataset}/{r.subject}" for r in recs))
 
-    res = runner.run_all(recs, cfg, limits, quick=a.quick)
+    res = runner.run_all(recs, cfg, limits, quick=a.quick, presets=presets)
     (run_dir / "results.json").write_text(json.dumps(res, indent=2, default=str))
     (run_dir / "summary.md").write_text(summary_md(res))
     print(f"results in {run_dir}")

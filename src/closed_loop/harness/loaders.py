@@ -73,6 +73,18 @@ class Recording:
     def stress_event_at(self, t: float, margin_s: float = 0.0) -> bool:
         return any(t0 - margin_s <= t < t1 + margin_s for t0, t1, k in self.events if k in STRESS_EVENTS)
 
+    def event_class(self, t: float, margin_s: float) -> str | None:
+        """Team 2 14 (Dec 30): "during" a marked stress event, "near" one (within margin_s),
+        "rejected" (within margin_s of any other marked event, e.g. one a nurse rejected),
+        or None: far from every marked event, the only place an offer counts as a false alarm."""
+        if self.stress_event_at(t):
+            return "during"
+        if self.stress_event_at(t, margin_s):
+            return "near"
+        if any(t0 - margin_s <= t < t1 + margin_s for t0, t1, k in self.events if k not in STRESS_EVENTS):
+            return "rejected"
+        return None
+
     @property
     def duration_s(self) -> float:
         return len(self.bvp) / self.bvp_fs

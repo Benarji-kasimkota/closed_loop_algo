@@ -150,7 +150,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `pacer_inhale_s` | `4.0` | published | You et al. 2021 (6 breaths/min); Team 3 6.5 |
 | `pacer_exhale_s` | `6.0` | published | You et al. 2021; Team 3 6.5 |
 | `pacer_min_minutes` | `5.0` | team-default | Team 3 review, section 6 6.5 (at least 5 min) |
-| `pacer_mode` | `'fixed'` | **needs-review** | Team 3 open question to Team 1: start near current rate and slow down? PIV pacer personalised 5-9 breaths/min (Miri 2020) |
+| `pacer_mode` | `'fixed'` | **needs-review** | Team 3 open question to Team 1: start near current rate and slow down? PIV pacer personalised 5-9 breaths/min (Miri 2020). 'ramp' = Team 2 breathing cue v0.1 (Phase B day 4, Dec 30, lab only) |
 | `pacer_target_bpm` | `6.0` | published | You et al. 2021 |
 | `pacer_step_bpm_per_min` | `1.0` | developer | Developer guess for step_down mode |
 | `level1_silent` | `False` | **needs-review** | Team 1: alerts can raise anxiety (Ehlers 1988); should Level 1 default to silent logging? |
@@ -158,6 +158,10 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `panic_history_pacer_mode` | `'step_down'` | team-default | Team 3 6.5: step-down pacer by default for people with a panic disorder history |
 | `panic_history_level1_silent` | `True` | team-default | Team 3 6.5: silent Level 1 by default for people with a panic disorder history (Ehlers 1988) |
 | `pacer_pulse_frac_of_resting_hr` | `0.8` | **needs-review** | Team 1, Phase B day 3 (Dec 29): pacer pulse about 20% below resting heart rate (slow haptic heartbeat, Costa et al. 2016 and 2019) |
+| `vibration_strength` | `0.6` | **needs-review** | Team 1, Phase B day 4 (Dec 30): vibration strength the wearer can change; 0.6 of the motor's range is a developer guess for Team 2 |
+| `vibration_strength_min` | `0.1` | developer | Developer guess: lowest strength the wearer can pick, so a cue is still felt; the cue can be switched off separately |
+| `vibration_strength_max` | `1.0` | device | Top of the motor's range |
+| `wearer_pacer_button` | `True` | team-default | Team 3, Phase B day 4 (Dec 30): an always-on one-tap start pacer in both presets; a wearer's start is never counted as an offer |
 | `cue_monitor` | `'switch'` | **needs-review** | Team 1, Phase B day 3 (Dec 29): monitor arousal while the cue runs; stop or switch it if arousal rises (relaxation-induced anxiety in about 15-53%) |
 | `cue_monitor_grace_s` | `60.0` | developer | Developer guess: no stop in the cue's first minute, while heart rate settles into the pace |
 | `cue_monitor_rise_bpm` | `8.0` | developer | Developer guess: heart rate this far above its level at the cue's start counts as rising |
@@ -165,6 +169,13 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `recovery_log_s` | `1800.0` | team-default | Team 1, Phase B day 3 (Dec 29): log heart rate, HRV and motion every minute for 30 min after the cue |
 | `recovery_reading_s` | `60.0` | team-default | Team 1, Phase B day 3 (Dec 29): one recovery reading a minute |
 | `recovery_taps_at_s` | `(0.0, 600.0)` | team-default | Team 1, Phase B day 3 (Dec 29): taps at cue end and at 10 min |
+| `pacer_start_below_frac` | `0.3` | team-default | Team 2, Phase B day 4 (Dec 30), sensing doc section 14: breathing cue v0.1 starts about 30% below the current breathing rate |
+| `pacer_start_default_bpm` | `10.0` | team-default | Team 2, Phase B day 4 (Dec 30), sensing doc section 14: start at 10 breaths a minute when the current rate is unknown |
+| `pacer_start_max_bpm` | `20.0` | developer | Developer guess: never start faster than 20 a minute (as step_down mode) |
+| `pacer_floor_bpm` | `5.5` | team-default | Team 2, Phase B day 4 (Dec 30), sensing doc section 14: never below 5.5 breaths a minute |
+| `pacer_turn_gap_ms` | `300.0` | team-default | Team 2, Phase B day 4 (Dec 30), sensing doc section 14: 300 ms gap at each turn between inhale and exhale |
+| `pacer_motor` | `'LRA, DRV2605L streamed'` | device | Team 2, Phase B day 4 (Dec 30), sensing doc section 14: LRA motor with a DRV2605L driver in streaming mode, for smooth ramps |
+| `pause_pulse_scoring_during_cue` | `False` | **needs-review** | Team 2, Phase B day 4 (Dec 30), sensing doc section 14: pause pulse scoring while the motor runs. Off by default here because it also blinds the cue monitor's heart-rate check (Team 1 day 3); Teams 1 and 2 to decide |
 
 ## escalation
 
@@ -192,6 +203,9 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `gate_hr_z` | `2.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): cheap gate = raised heart rate at rest; how raised is a developer guess |
 | `gate_share` | `0.8` | developer | Developer guess: share of the gate stretch's readings that must be raised, so one low reading does not close it |
 | `gate_needs_awake` | `True` | developer | Developer choice: an offer during sleep would not be seen; Team 1 to say whether early-night surges should be tested too |
+| `gate_min_rise_bpm` | `0.0` | **needs-review** | Team 3, Phase B day 4 (Dec 30, modelled, untested): the gate needs heart rate this many bpm above resting as well as gate_hr_z SD; 20 for the 1-a-week preset, 12 for 1 a day; 0 = off (v0.2) |
+| `gate_window_s` | `None` | **needs-review** | Team 3 day 4: the stretch the gate judges, 10 min (8 of 10 raised) for 1 a week, 5 min (4 of 5) for 1 a day; None = short_window_s (v0.2) |
+| `gate_no_steps_before_s` | `0.0` | **needs-review** | Team 3 day 4: no steps (walking motion) for 15 min (1 a week) or 10 min (1 a day) before the gate can open; 0 = off (v0.2) |
 | `short_window_s` | `300.0` | **needs-review** | Feasibility Report, Team 3 section on Bennu's adapting-window method (Dec 28, proposed, untested): newest window against the one just before it (Cheng et al. 2019); 5 min is a developer guess |
 | `reading_s` | `60.0` | developer | Developer choice: one heart-rate reading per minute, so overlapping 60 s windows are not counted as separate evidence (Team 3: overlapping windows make false alarms clump) |
 | `min_readings` | `4` | developer | Developer guess: fewest minute readings on each side before a comparison runs |
@@ -220,4 +234,20 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `panic_weight` | `2.0` | developer | Developer guess: weight of a sudden-fear label once panic weighting starts |
 | `pretrain_on_unlabelled` | `False` | **needs-review** | Team 1, Phase B day 3 (Dec 29): optional pre-training on each person's unlabelled wear; here only feature scaling learned from it |
 | `min_unlabelled` | `500` | developer | Developer guess: unlabelled windows needed before their scaling is used |
+
+## labels
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `evening_check` | `True` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): one daily prompt with a tap for each of the day's top unexplained surges; no vibration, not counted toward the false-alarm limit |
+| `evening_hour` | `20.0` | developer | Developer guess: 8 PM local; Team 1 to set or let the wearer choose |
+| `evening_top_n` | `3` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): the day's top 2 to 3 unexplained surges |
+| `surge_hr_z` | `2.0` | developer | Developer guess: a surge for the evening check is heart rate at least 2 SD above baseline (the v0.2 gate level), so surges are found whichever gate preset runs |
+| `surge_min_s` | `60.0` | developer | Developer guess: a surge lasts at least 1 min |
+| `surge_motion_lookback_s` | `300.0` | developer | Developer guess: movement in the 5 min before or during a surge explains it |
+| `auto_labels` | `True` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): movement-explained surges are labelled 'body' and sleep surges are marked as sleep, automatically |
+| `auto_labels_train` | `False` | developer | Developer choice: automatic labels are kept but do not train the personal model or count toward its 10 labels until Team 1 says so |
+| `answer_drop` | `0.1` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): if a wearer's answers drop by more than about 10% in a week, switch the evening check to every other day; read here as 10 percentage points, week on week |
+| `answer_rate_min_prompts` | `3` | developer | Developer guess: a week needs at least 3 evening checks before its answer rate is compared |
+| `symptom_questions` | `True` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): three skippable symptom questions, only after a sudden-fear tap |
 
