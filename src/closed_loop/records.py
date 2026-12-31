@@ -83,6 +83,10 @@ class Features:
     on_wrist: bool | None = None
     night_fraction: float | None = None
     hrv_blocked_reason: str | None = None
+    # Pan-Tompkins ideas (Teams 1 and 2, Dec 31)
+    rr_irregular_frac: float = 0.0  # share of intervals outside 92-116% of the running average
+    snr_db: float | None = None  # median signal-to-noise ratio of the 10 s parts
+    recovered_beats: int = 0  # beats found on the second look, used for heart rate only
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__dataclass_fields__}

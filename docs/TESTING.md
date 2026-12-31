@@ -86,6 +86,10 @@ Runtime: replay takes about 23 ms per 10-second step on this computer, so about 
 
 What a pass can show and what it can't: see Team 3 11.4. A pass means ready for the pilot, not that the device detects panic.
 
+## Chest-strap ECG reference (Pan-Tompkins inputs, Dec 31)
+
+When the pilot adds a chest-strap ECG as the reference for wrist beats, Teams 2 and 3 recommend a modern detector (NeuroKit's, the UNSW detector or Pan-Tompkins++) rather than plain Pan-Tompkins, which scores under 80% F1 on noisy ECG. The harness's own ECG reference for WESAD is unchanged. The new beat rules (lockout, second hump, second look, signal-to-noise) are tested on synthetic data only (`tests/test_pan_tompkins.py`).
+
 ## What comes next: the researchers' rigorous test plan
 
 The PI's plan: after the research and the test dataset are complete, the researchers decide together how many people, how many episodes, how long each recording, and which conditions a rigorous test must include. The developers then run the model against that plan, and researchers and developers review the results together.

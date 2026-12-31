@@ -28,7 +28,7 @@ from .dsp import eda as eda_mod
 from .dsp import grade as grade_mod
 from .dsp import motion, quality, respiration
 from .dsp.filters import bandpass
-from .dsp.ppg_peaks import detect_peaks, peak_times
+from .dsp.ppg_peaks import detect_peaks, peak_times, refine_peaks, second_look
 from .dsp.safety_rate import safety_rate
 from .dsp.waveforms import WaveformModel
 from .records import Features, MotionClass, SensorWindow
@@ -64,11 +64,18 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
     )
 
     x = bandpass(window.ppg, s.ppg_fs, *s.ppg_band_hz)
-    peaks = _drop_motor_peaks(detect_peaks(x, s.ppg_fs, s), window.motor_on, s.ppg_fs, s.acc_fs)
-    f.n_beats = int(len(peaks))
+    raw_peaks = _drop_motor_peaks(detect_peaks(x, s.ppg_fs, s), window.motor_on, s.ppg_fs, s.acc_fs)
     # Safety heart rate (Team 1 and Team 3 Day 2 review): read before and apart from the
     # beat-quality rules and the grade, so a fast irregular rhythm cannot hide itself.
-    f.safety_hr = safety_rate(x, peaks, s.ppg_fs, cfg.safety.safety_hr_min_beats)
+    # It uses the raw peaks, before the lockout and second-hump rules (Team 2, Dec 31).
+    f.safety_hr = safety_rate(x, raw_peaks, s.ppg_fs, cfg.safety.safety_hr_min_beats)
+    peaks = refine_peaks(x, raw_peaks, s.ppg_fs, s)
+    f.n_beats = int(len(peaks))
+    recovered = np.array([], dtype=int)
+    if s.second_look and mclass == MotionClass.STILL and not mres.trembling:
+        # Team 2 section 15: a second look only when the motion sensor is quiet
+        recovered = second_look(x, peaks, s.ppg_fs, s)
+    f.recovered_beats = int(len(recovered))
 
     bq = None
     corr = None
@@ -79,6 +86,7 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
         bq = quality.assess(times, cfg.quality, corr)
         f.accepted_frac = bq.accepted_frac
         f.irregular_frac = bq.irregular_frac
+        f.rr_irregular_frac = bq.rr_irregular_frac
         clean_all = bq.clean_ibis()
         if len(clean_all) >= 3:
             f.ibi_cv = float(np.std(bq.ibis_ms) / np.mean(bq.ibis_ms))
@@ -87,6 +95,8 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
     f.grades = g.parts
     f.rhythm_locked = g.rhythm_locked
     f.signal_grade = g.summary(s.grade_min_usable_subwindows)
+    known = [v for v in g.snr_db if v is not None]
+    f.snr_db = float(np.median(known)) if known else None
 
     if bq is not None and f.signal_grade != grade_mod.POOR:
         # Only beats that end inside a usable 10 s part count.
@@ -96,13 +106,23 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
             if gr != grade_mod.POOR:
                 usable |= (ends >= lo) & (ends < hi)
         clean = bq.ibis_ms[bq.accepted & usable]
+        if len(recovered):
+            # recovered beats count toward heart rate only (Team 2 section 15)
+            merged = np.sort(np.concatenate([times, peak_times(x, recovered, s.ppg_fs)]))
+            bq_hr = quality.assess(merged, cfg.quality)
+            ends_hr = merged[1:]
+            use_hr = np.zeros(len(ends_hr), dtype=bool)
+            for (lo, hi), gr in zip(g.part_bounds_s, g.parts):
+                if gr != grade_mod.POOR:
+                    use_hr |= (ends_hr >= lo) & (ends_hr < hi)
+            clean = bq_hr.ibis_ms[bq_hr.accepted & use_hr]
         if len(clean) >= 3:
             f.hr = float(60000.0 / np.mean(clean))
             f.hr_ok = True
         no_motion_gate = not any(g.motion_limited)
         all_usable = all(p != grade_mod.POOR for p in g.parts)
         if mclass != MotionClass.ACTIVE and all_usable and no_motion_gate and f.accepted_frac >= cfg.quality.window_min_accept_frac:
-            diffs = bq.successive_pairs()
+            diffs = bq.successive_pairs(regular_only=cfg.quality.hrv_drop_rr_irregular)
             if len(diffs) >= 5:
                 rmssd = float(np.sqrt(np.mean(diffs**2)))
                 f.ln_rmssd = float(np.log(max(rmssd, 1e-3)))

@@ -10,6 +10,12 @@ Rejected intervals are dropped, not interpolated, for RMSSD.
 Team 3 6.7: on a still, clean wrist, beats that fail only rule 2 (timing) while
 their shape is fine may be an irregular rhythm rather than motion, so they are
 counted separately instead of being silently discarded.
+
+Pan-Tompkins' regular-rhythm band (Team 1, Dec 31; placeholder): an interval is
+"regular" when it sits within 92-116% of the running average of the last 8 regular
+intervals. The share outside the band is reported (``rr_irregular_frac``) and, if
+asked, intervals outside it are dropped before HRV. Breathing alone moves intervals
+by several percent, so this band is tighter than the neighbour rule.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ class BeatQuality:
     ibis_ms: np.ndarray  # all intervals
     accepted: np.ndarray  # bool per interval
     timing_only_reject: np.ndarray  # bool: failed neighbour rule only
+    rr_regular: np.ndarray | None = None  # bool: inside the 92-116% band (Team 1, Dec 31)
 
     @property
     def accepted_frac(self) -> float:
@@ -38,9 +45,18 @@ class BeatQuality:
     def clean_ibis(self) -> np.ndarray:
         return self.ibis_ms[self.accepted]
 
-    def successive_pairs(self) -> np.ndarray:
-        """Successive differences only between two accepted, adjacent intervals."""
-        ok = self.accepted[:-1] & self.accepted[1:]
+    @property
+    def rr_irregular_frac(self) -> float:
+        """Share of accepted-shape, in-range intervals outside the regular-rhythm band."""
+        if self.rr_regular is None or not len(self.rr_regular):
+            return 0.0
+        return float(np.mean(~self.rr_regular))
+
+    def successive_pairs(self, regular_only: bool = False) -> np.ndarray:
+        """Successive differences only between two accepted, adjacent intervals
+        (and, with regular_only, both inside the regular-rhythm band)."""
+        ok_beat = self.accepted if not (regular_only and self.rr_regular is not None) else self.accepted & self.rr_regular
+        ok = ok_beat[:-1] & ok_beat[1:]
         d = np.diff(self.ibis_ms)
         return d[ok]
 
@@ -70,4 +86,23 @@ def assess(beat_times_s: np.ndarray, cfg: QualityConfig, shape_corr: np.ndarray 
 
     accepted = in_range & neighbour_ok & shape_ok
     timing_only = in_range & shape_ok & ~neighbour_ok
-    return BeatQuality(ibis, accepted, timing_only)
+    return BeatQuality(ibis, accepted, timing_only, rr_band(ibis, in_range & shape_ok, cfg))
+
+
+def rr_band(ibis: np.ndarray, eligible: np.ndarray, cfg: QualityConfig) -> np.ndarray:
+    """Pan-Tompkins' regular-rhythm test: each interval against the running average of
+    the last rr_avg_n regular intervals (started from the window's median)."""
+    lo_f, hi_f = cfg.rr_band
+    ok = np.zeros(len(ibis), dtype=bool)
+    good = ibis[eligible]
+    if not len(good):
+        return ok
+    recent = [float(np.median(good))]
+    for i, v in enumerate(ibis):
+        if not eligible[i]:
+            continue
+        avg = float(np.mean(recent[-cfg.rr_avg_n:]))
+        if lo_f * avg <= v <= hi_f * avg:
+            ok[i] = True
+            recent.append(float(v))
+    return ok

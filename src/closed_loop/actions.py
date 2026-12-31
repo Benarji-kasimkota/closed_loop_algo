@@ -153,6 +153,9 @@ class ActionLayer:
             return []
         if c.level1_silent:
             return [Action(Command.LOG_ONLY, {"event": "rising"})]
+        if c.offer_lockout_s and self.offers and now - self.offers[-1] < c.offer_lockout_s:
+            # Team 1, Dec 31 (Pan-Tompkins' refractory period): the same episode gets one offer
+            return [Action(Command.LOG_ONLY, {"event": "rising", "reason": "same episode: an offer was made in the last 30 min"})]
         if cap is not None and self.offers_this_week(now) >= cap:
             return [Action(Command.LOG_ONLY, {"event": "rising", "reason": "weekly gentle-offer limit"})]
         self.offers.append(now)

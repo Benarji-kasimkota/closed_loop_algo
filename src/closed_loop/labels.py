@@ -52,10 +52,16 @@ class Label:
     source: str
     raw: str | None = None
     symptoms: dict | None = None
+    # Pan-Tompkins ideas (Teams 1 and 3, Dec 31)
+    onset_t: float | None = None  # where the rise began, from the look-back
+    rise_bpm: float | None = None  # peak heart rate above resting
+    gate_opened: bool | None = None  # did the heart-rate gate (live or silent) open for it
+    searchback: bool = False  # reported with no offer: the biggest near-miss was kept as its example
 
     def as_dict(self) -> dict:
         return {"id": self.id, "episode_t": self.episode_t, "answered_t": self.answered_t, "choice": self.choice,
-                "source": self.source, "raw": self.raw, "symptoms": self.symptoms}
+                "source": self.source, "raw": self.raw, "symptoms": self.symptoms, "onset_t": self.onset_t,
+                "rise_bpm": self.rise_bpm, "gate_opened": self.gate_opened, "searchback": self.searchback}
 
 
 class LabelLog:
@@ -130,6 +136,8 @@ class Surge:
     label_id: int | None = None
     asked: bool = False
     features: dict | None = None  # the window that opened the surge, for training
+    source: str = "surge"  # "surge", or "silent_gate" (Team 3, Dec 31: the looser preset, run silently)
+    peak_hr: float | None = None
 
 
 @dataclass
@@ -139,8 +147,21 @@ class SurgeTracker:
     _open: dict | None = None
     _last_moving_t: float = float("-inf")
 
+    def add_candidate(self, t0: float, t1: float, peak_z: float | None, features: dict | None = None,
+                      peak_hr: float | None = None, merge_s: float = 600.0) -> Surge:
+        """A possible episode from the silent gate (Team 3, Dec 31). It joins an unexplained
+        surge that overlaps it, or becomes one of its own, for the evening check."""
+        for s in reversed(self.surges):
+            if s.explained_by is None and s.t0 - merge_s <= t1 and t0 <= s.t1 + merge_s:
+                s.source = "silent_gate"
+                return s
+        s = Surge(len(self.surges) + 1, t0, t1, float(peak_z or 0.0), None, features=features, source="silent_gate",
+                  peak_hr=peak_hr)
+        self.surges.append(s)
+        return s
+
     def push(self, t: float, hr_z: float | None, motion: MotionClass, asleep: bool,
-             features: dict | None = None) -> Surge | None:
+             features: dict | None = None, hr: float | None = None) -> Surge | None:
         """One window. Returns a surge when one has just ended."""
         c = self.cfg
         moving = motion != MotionClass.STILL
@@ -150,9 +171,11 @@ class SurgeTracker:
         if high:
             if self._open is None:
                 self._open = {"t0": t, "peak": hr_z, "moving": t - self._last_moving_t <= c.surge_motion_lookback_s,
-                              "asleep": 0, "n": 0, "f": features}
+                              "asleep": 0, "n": 0, "f": features, "hr": hr}
             o = self._open
             o["t1"], o["peak"] = t, max(o["peak"], hr_z)
+            if hr is not None:
+                o["hr"] = hr if o["hr"] is None else max(o["hr"], hr)
             o["moving"] = o["moving"] or moving
             o["asleep"] += int(asleep)
             o["n"] += 1
@@ -163,7 +186,7 @@ class SurgeTracker:
         if o["t1"] - o["t0"] < c.surge_min_s:
             return None
         why = "body" if o["moving"] else "sleep" if o["asleep"] * 2 > o["n"] else None
-        s = Surge(len(self.surges) + 1, o["t0"], o["t1"], float(o["peak"]), why, features=o["f"])
+        s = Surge(len(self.surges) + 1, o["t0"], o["t1"], float(o["peak"]), why, features=o["f"], peak_hr=o["hr"])
         self.surges.append(s)
         return s
 
@@ -205,7 +228,8 @@ class EveningCheck:
         self._last_day = day
         cand = [s for s in tracker.surges if s.explained_by is None and s.label_id is None and not s.asked
                 and now - s.t1 < DAY]
-        top = sorted(cand, key=lambda s: -s.peak_z)[:max(1, c.evening_top_n)]
+        # the silent gate's possible episodes first (Team 3, Dec 31), then the biggest surges
+        top = sorted(cand, key=lambda s: (s.source != "silent_gate", -s.peak_z))[:max(1, c.evening_top_n)]
         if not top:
             return None
         for s in top:
@@ -214,7 +238,8 @@ class EveningCheck:
         self.prompts.append({"t": now, "surge_ids": [s.id for s in top], "answered": False})
         return Action(Command.PHONE_EVENING_CHECK, {
             "message_id": "evening_check", "options": list(CHOICES), "optional": True, "vibrate": False,
-            "surges": [{"surge_id": s.id, "t0": s.t0, "t1": s.t1, "hours_ago": round((now - s.t0) / 3600.0, 1)}
+            "surges": [{"surge_id": s.id, "t0": s.t0, "t1": s.t1, "hours_ago": round((now - s.t0) / 3600.0, 1),
+                        "source": s.source}
                        for s in sorted(top, key=lambda s: s.t0)]})
 
     def answered(self, surge_id: int) -> None:

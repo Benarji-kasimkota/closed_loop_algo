@@ -137,3 +137,22 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 2. "Steps" is read as the ACTIVE motion class. Should light movement count too?
 3. A missed episode is one with no offer or model pacer start from its start to 10 minutes after it. Is that the window you want?
 4. Should one preset become the default once bennu chooses, or stay opt-in?
+
+## Pan-Tompkins questions (Dec 31)
+
+### For Team 1 (Psychology)
+1. On clean synthetic data the 92-116% band marks about 8-9% of beat gaps irregular at 60-90 bpm and about a third at 130 bpm, mostly breathing-related changes. Dropping them before HRV may bias RMSSD downward, since breathing is part of what RMSSD measures. Keep the drop, widen the band, or drop only gaps that fail both the band and the neighbour test?
+2. For the same reason safety keeps the neighbour test by default. Should the band replace it after the pilot?
+3. Which labels count as "ordinary surges" for the lower level? The draft uses the wearer's "body" labels only. Should "not sure" count?
+4. The threshold sits halfway (weekly) or a quarter of the way (daily) from ordinary to episode level. Pan-Tompkins used a quarter. Which do you want per preset?
+5. Searchback keeps the biggest rise in the 30 minutes before a report. Should it also need the rise to be above some floor, so a calm 30 minutes keeps nothing?
+
+### For Team 2 (Sensing and touch therapy)
+1. Signal-to-noise does not separate motion from stillness on synthetic data: arm swing scores 12-16 dB and running 6-7 dB against 3-5.5 dB for still windows, because the pulse estimate locks onto the arm rhythm. The threshold is a permissive -3 dB placeholder. Should it be tuned on PPG-DaLiA, or measured against the motion sensor's rhythm instead of the pulse?
+2. Second look found no beats in any synthetic still window. Is it worth keeping before the real-data run shows how often wrist beats are missed?
+
+### For Team 3 (Algorithm)
+1. A silent opening that overlaps an unexplained surge within 10 minutes marks that surge rather than adding a new one. Is that the merge you want?
+2. "Gate opened" for the per-person report means a live or silent opening from 10 minutes before the label to the label. Is that window right?
+3. The rise-slope rule and two-signal agreement are left for replay testing. Which should come first?
+

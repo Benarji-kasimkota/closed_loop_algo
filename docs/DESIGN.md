@@ -218,6 +218,33 @@ Team 2, breathing cue v0.1 (`action.pacer_mode = "ramp"`, lab only; the `BREATHI
 
 Team 2 also asked to pause pulse scoring while the motor runs (`action.pause_pulse_scoring_during_cue`). It is off by default because the pause also hides heart rate from the stop-if-arousal-rises check; safety rules still see the pulse either way. This is an open question.
 
+### 5.11 Pan-Tompkins inputs (Teams 1, 2 and 3, Dec 31; `adaptive.py`, `dsp/`)
+
+Bennu asked the teams to study the Pan-Tompkins beat detector (Pan & Tompkins 1985) from every angle and see what it could fix. Their answer: it cannot fix the main problem (attacks are rare and varied, and about half show no heart-rate rise), but several of its ideas carry over. All are modelled and untested; every cut-off is a placeholder in the config.
+
+Team 2, beats and signal quality:
+- **Beat lockout** of 273 ms (`signal.beat_lockout_ms`): of two peaks closer than that, the taller one is kept.
+- **Second-hump rejection**: a peak that comes soon after a beat (under 360 ms and under 0.7 of the usual gap) and is under half its height is the pulse's second hump, not a beat. The usual gap is measured from tall peaks only.
+- **Second look** for missed beats in gaps over 166% of the usual one, at half the usual height, only when the motion sensor says still and the wrist is not trembling. Recovered beats count for heart rate, never for HRV or the grade.
+- **Signal-to-noise** (pulse frequency and its first harmonic against the rest of the band) as a grade input: a 10 s part under `signal.grade_min_snr_db` is poor.
+- Safety reads the raw peaks, so the lockout and hump rules cannot hide a fast rhythm.
+- The plain Pan-Tompkins 5-15 Hz filter strips the wrist pulse, and motion cannot be filtered out, so the detector itself is not used on PPG. For a chest-strap ECG in the pilot, use NeuroKit, the UNSW detector or Pan-Tompkins++ (see TESTING).
+- **Hardware**: the MAX30102 in the low-cost parts list has red and infrared LEDs only; the MAX30101 adds green, which most wrist devices use for heart rate. Switching is bennu's call.
+
+Team 1, per-person levels (`adaptive.TwoLevels`):
+- **Two running levels** per person, in bpm above resting: ordinary surges (the wearer's "body" labels) and confirmed episodes ("sudden fear" and "stress"). Each moves 1/8 toward each new label's rise. The gate's bpm floor sits `adaptive.position` of the way from the first to the second (0.5 in the weekly preset, 0.25 in the daily one). It replaces the preset's floor only after 5 confirmed episodes, never drops under 8 bpm or 2 SD of the stable baseline's heart-rate spread, and never rises over 40 bpm.
+- **Only the wearer's own labels move the levels** (Team 3): never the gate's own calls, automatic labels or "not sure".
+- **Flagged surges never feed the resting baseline** (`baseline.exclude_flagged_surges`). They still go to the drift check, or a lasting shift, which keeps a surge open, could never be seen.
+- **Searchback**: when the wearer reports sudden fear and no offer came in the 30 minutes before, the biggest heart-rate rise in those 30 minutes is kept as that label's example (`Label.searchback`).
+- **Same-episode lockout**: after an offer, no new offer for 30 minutes (`action.offer_lockout_s`).
+- **Beat gaps** outside 92-116% of the running average of the last 8 regular gaps are irregular (`quality.rr_band`). They are dropped before HRV (`quality.hrv_drop_rr_irregular`). Safety can use the same band (`safety.irregular_measure = "rr_band"`) but keeps the day-2 neighbour test by default, because on clean synthetic data the band flags about a third of gaps at 130 bpm.
+
+Team 3, the gate in use:
+- The weekly preset is the only live one. It runs the daily preset silently (`labels.shadow_gate_preset`): a silent opening adds a possible episode to the evening check, or marks the surge it overlaps, and these come first in the evening list.
+- **Look-back**: when the wearer taps the pacer, reports an episode or answers a check-in, the model looks back up to 60 minutes at a lower threshold (z 1) for where the rise began, and stores it as the label's `onset_t` (and in the pacer action's `onset_t`).
+- **Per-person report** (`ClosedLoop.hr_gate_report`): of the wearer's confirmed episodes, how many had a gate (live or silent) open from 10 minutes before to the label. After 5, it says whether the heart-rate gate works for that person.
+- Team 3's rise-slope rule and two-signal agreement are not built; they need replay testing first.
+
 ## 6. What is not in this draft
 
 - No real data in the repo. The harness loads public datasets that you download yourself.

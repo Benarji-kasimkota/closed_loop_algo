@@ -165,7 +165,8 @@ class SafetyLayer:
         for w in cand:
             in_pacer = any(abs(w.t_end - t) < self.signal.window_s for t in st.pacer_windows)
             if w.t_end - last_t >= self.signal.window_s - 1e-9 and not in_pacer and w.n_beats >= self.MIN_BEATS_FOR_RHYTHM:
-                readings.append(w.irregular_frac > c.irregular_beat_frac)
+                frac = w.rr_irregular_frac if c.irregular_measure == "rr_band" else w.irregular_frac
+                readings.append(frac > c.irregular_beat_frac)
                 last_t = w.t_end
         if len(readings) >= c.irregular_min_readings and np.mean(readings) >= c.irregular_reading_share:
             st.last_rhythm_flag = now
