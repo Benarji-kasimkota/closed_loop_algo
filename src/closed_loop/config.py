@@ -56,6 +56,16 @@ class SignalConfig:
     grade_min_clean_s: float = 5.0
     grade_min_template_corr: float = 0.5
     grade_min_usable_subwindows: int = 3
+    # Pan-Tompkins ideas for PPG (Team 2 sensing doc section 15, Dec 31; placeholders)
+    grade_min_snr_db: float | None = -3.0
+    beat_lockout_ms: float = 273.0
+    second_hump_reject: bool = True
+    second_hump_window_ms: float = 360.0
+    second_hump_max_gap_frac: float = 0.7
+    second_hump_amp_frac: float = 0.5
+    second_look: bool = True
+    second_look_gap_frac: float = 1.66
+    second_look_amp_frac: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,10 @@ class QualityConfig:
     neighbour_count: int = 5
     template_min_corr: float = 0.90
     window_min_accept_frac: float = 0.80
+    # Pan-Tompkins regular-rhythm band (Team 1, Dec 31; placeholders)
+    rr_band: tuple[float, float] = (0.92, 1.16)
+    rr_avg_n: int = 8
+    hrv_drop_rr_irregular: bool = True
 
 
 @dataclass(frozen=True)
@@ -86,6 +100,7 @@ class BaselineConfig:
     drift_pause_days: float = 7.0
     exclude_after_exercise_s: float = 5400.0
     exclude_around_episode_s: float = 1800.0
+    exclude_flagged_surges: bool = True  # Team 1, Dec 31: flagged surges never feed the resting baseline
     hrv_avg_days: int = 7
     hrv_min_good_nights: int = 3
     hrv_typical_days: int = 60
@@ -150,6 +165,7 @@ class SafetyConfig:
     irregular_beat_frac: float = 0.15
     irregular_min_readings: int = 10
     irregular_reading_share: float = 0.8
+    irregular_measure: str = "neighbour"  # or "rr_band" (Team 1, Dec 31: 92-116% of the running average)
     trembling_confirm_s: float = 60.0
     weak_pulse_drop: float = 0.4
     weak_pulse_floor: float = 0.4
@@ -159,6 +175,7 @@ class SafetyConfig:
 
 @dataclass(frozen=True)
 class ActionConfig:
+    offer_lockout_s: float = 1800.0  # Team 1, Dec 31: one episode, one offer, for 30 min
     pacer_inhale_s: float = 4.0
     pacer_exhale_s: float = 6.0
     pacer_min_minutes: float = 5.0
@@ -293,6 +310,27 @@ class LabelConfig:
     answer_drop: float = 0.10
     answer_rate_min_prompts: int = 3
     symptom_questions: bool = True
+    shadow_gate_preset: str = ""  # Team 3, Dec 31: a stricter live preset can run a looser one silently
+
+
+@dataclass(frozen=True)
+class AdaptiveConfig:
+    """Pan-Tompkins ideas for the gate (Teams 1 and 3, Dec 31; proposed, untested). See adaptive.py."""
+
+    enabled: bool = True
+    weight: float = 0.125
+    position: float = 0.25
+    min_confirmed: int = 5
+    min_rise_bpm: float = 8.0
+    min_sd: float = 2.0
+    max_rise_bpm: float = 40.0
+    lookback_s: float = 3600.0
+    lookback_z: float = 1.0
+    lookback_gap_s: float = 120.0
+    searchback_s: float = 1800.0
+    report_after: int = 5
+    works_share: float = 0.5
+    gate_match_before_s: float = 600.0
 
 
 @dataclass(frozen=True)
@@ -329,6 +367,7 @@ class Config:
     two_check: TwoCheckConfig = field(default_factory=TwoCheckConfig)
     personalize: PersonalizeConfig = field(default_factory=PersonalizeConfig)
     labels: LabelConfig = field(default_factory=LabelConfig)
+    adaptive: AdaptiveConfig = field(default_factory=AdaptiveConfig)
 
 
 T3 = "Team 3 review, section 6"
@@ -504,6 +543,36 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "labels.auto_labels_train": ("developer", "Developer choice: automatic labels are kept but do not train the personal model or count toward its 10 labels until Team 1 says so"),
     "labels.answer_drop": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): if a wearer's answers drop by more than about 10% in a week, switch the evening check to every other day; read here as 10 percentage points, week on week"),
     "labels.answer_rate_min_prompts": ("developer", "Developer guess: a week needs at least 3 evening checks before its answer rate is compared"),
+    "signal.grade_min_snr_db": ('team-default', 'Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): signal-to-noise as a quality-grade input; -3 dB is a permissive developer placeholder because synthetic arm swing scores higher than still windows; tune on PPG-DaLiA'),
+    "signal.beat_lockout_ms": ('published', 'Pan & Tompkins 1985: 200 ms refractory; Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): 273 ms for wrist pulses (220 bpm ceiling)'),
+    "signal.second_hump_reject": ('team-default', 'Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): reject the second hump of one pulse (Pan-Tompkins T-wave check, carried to PPG)'),
+    "signal.second_hump_window_ms": ('published', 'Pan & Tompkins 1985: T-wave check within 360 ms of the last beat'),
+    "signal.second_hump_max_gap_frac": ('developer', 'Developer guess: a second hump comes sooner than 0.7 of the usual beat gap'),
+    "signal.second_hump_amp_frac": ('published', "Pan & Tompkins 1985: a candidate under half the previous peak's slope is a T wave; carried to amplitude"),
+    "signal.second_look": ('team-default', 'Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): look again for a missed beat, only when the motion sensor is quiet; recovered beats count for heart rate, not HRV'),
+    "signal.second_look_gap_frac": ('published', 'Pan & Tompkins 1985: search back when no beat comes in 166% of the average gap'),
+    "signal.second_look_amp_frac": ('published', 'Pan & Tompkins 1985: search back at half the threshold'),
+    "quality.rr_band": ('published', 'Pan & Tompkins 1985: beat gaps outside 92-116% of the running average are irregular; Team 1, Pan-Tompkins study (Dec 31, proposed)'),
+    "quality.rr_avg_n": ('published', 'Pan & Tompkins 1985: running average of the last 8 beat gaps'),
+    "quality.hrv_drop_rr_irregular": ('needs-review', 'Team 1, Pan-Tompkins study (Dec 31, proposed): drop irregular beat gaps before HRV; on synthetic data the band flags a third of gaps at 130 bpm, so this may bias RMSSD'),
+    "baseline.exclude_flagged_surges": ('team-default', 'Team 1, Pan-Tompkins study (Dec 31, proposed): flagged surges never feed the resting baseline'),
+    "safety.irregular_measure": ('needs-review', 'Team 1, Pan-Tompkins study (Dec 31, proposed): irregular rhythm from the 92-116% band, or the day-2 neighbour test (default, because the band is tight)'),
+    "action.offer_lockout_s": ('needs-review', 'Team 1, Pan-Tompkins study (Dec 31, proposed): one offer per episode, 30-min same-episode lockout (Pan-Tompkins refractory period carried to episodes)'),
+    "labels.shadow_gate_preset": ('team-default', 'Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): the daily preset runs silently and lists possible episodes for the evening check'),
+    "adaptive.enabled": ('needs-review', 'Team 1, Pan-Tompkins study (Dec 31, proposed): two running levels per person with the threshold between them'),
+    "adaptive.weight": ('published', 'Pan & Tompkins 1985: running levels move 1/8 toward each new peak; Team 1, Pan-Tompkins study (Dec 31, proposed)'),
+    "adaptive.position": ('team-default', 'Team 1, Pan-Tompkins study (Dec 31, proposed): the preset sets where the threshold sits between ordinary surges and confirmed episodes (Pan & Tompkins 1985 used 0.25)'),
+    "adaptive.min_confirmed": ('team-default', 'Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): after 5-10 confirmed episodes'),
+    "adaptive.min_rise_bpm": ('developer', 'Developer guess: the per-person threshold never drops under 8 bpm above resting'),
+    "adaptive.min_sd": ('needs-review', 'Team 1, Pan-Tompkins study (Dec 31, proposed): cap the threshold with the stable 28-day baseline; 2 SD is a developer placeholder'),
+    "adaptive.max_rise_bpm": ('developer', 'Developer guess: the per-person threshold never rises over 40 bpm above resting'),
+    "adaptive.lookback_s": ('team-default', 'Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): look back 60 min when the wearer taps the pacer or reports an episode'),
+    "adaptive.lookback_z": ('team-default', 'Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): the look-back uses a lower threshold; z 1.0 is a developer placeholder'),
+    "adaptive.lookback_gap_s": ('developer', 'Developer guess: a rise stays one stretch across gaps up to 2 min'),
+    "adaptive.searchback_s": ('team-default', 'Team 1, Pan-Tompkins study (Dec 31, proposed): a reported panic with no offer keeps the biggest near-miss of the prior 30 min'),
+    "adaptive.report_after": ('team-default', 'Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): 5-10 confirmed episodes show whether the heart-rate gate works for the person'),
+    "adaptive.works_share": ('developer', 'Developer guess: the gate works for the person if it opened for at least half their confirmed episodes'),
+    "adaptive.gate_match_before_s": ('developer', 'Developer guess: a gate opening up to 10 min before the label counts for that episode'),
     "labels.symptom_questions": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): three skippable symptom questions, only after a sudden-fear tap"),
     "personalize.enabled": ("needs-review", "Team 1, Phase B day 3 (Dec 29): personalize in three steps (baseline, personal model of all labelled arousal, panic weighting later)"),
     "personalize.min_labelled_events": ("team-default", "Team 1, Phase B day 3 (Dec 29): personal model after about 10 labelled events (personal model with about 10 windows beat generic, 61.6 vs 42.5%)"),

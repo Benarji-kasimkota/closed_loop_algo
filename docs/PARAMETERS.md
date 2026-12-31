@@ -41,6 +41,15 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `grade_min_clean_s` | `5.0` | team-default | Team 2 sensing doc section 12 (Phase B day 2): heart rate needs at least 5 s of clean beats |
 | `grade_min_template_corr` | `0.5` | team-default | Team 2 sensing doc section 12 (Phase B day 2): pulses below 0.5 quality rejected (TU/e 2017 abstract, not peer reviewed) |
 | `grade_min_usable_subwindows` | `3` | developer | Developer guess: a 60 s window reports heart rate only if at least 3 of its six 10 s parts are fair or good |
+| `grade_min_snr_db` | `-3.0` | team-default | Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): signal-to-noise as a quality-grade input; -3 dB is a permissive developer placeholder because synthetic arm swing scores higher than still windows; tune on PPG-DaLiA |
+| `beat_lockout_ms` | `273.0` | published | Pan & Tompkins 1985: 200 ms refractory; Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): 273 ms for wrist pulses (220 bpm ceiling) |
+| `second_hump_reject` | `True` | team-default | Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): reject the second hump of one pulse (Pan-Tompkins T-wave check, carried to PPG) |
+| `second_hump_window_ms` | `360.0` | published | Pan & Tompkins 1985: T-wave check within 360 ms of the last beat |
+| `second_hump_max_gap_frac` | `0.7` | developer | Developer guess: a second hump comes sooner than 0.7 of the usual beat gap |
+| `second_hump_amp_frac` | `0.5` | published | Pan & Tompkins 1985: a candidate under half the previous peak's slope is a T wave; carried to amplitude |
+| `second_look` | `True` | team-default | Team 2, Pan-Tompkins study (Dec 31, sensing doc section 15, proposed): look again for a missed beat, only when the motion sensor is quiet; recovered beats count for heart rate, not HRV |
+| `second_look_gap_frac` | `1.66` | published | Pan & Tompkins 1985: search back when no beat comes in 166% of the average gap |
+| `second_look_amp_frac` | `0.5` | published | Pan & Tompkins 1985: search back at half the threshold |
 
 ## quality
 
@@ -52,6 +61,9 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `neighbour_count` | `5` | team-default | Team 3 review, section 6 6.1 beat quality |
 | `template_min_corr` | `0.9` | team-default | Team 3 review, section 6 6.1 beat quality |
 | `window_min_accept_frac` | `0.8` | team-default | Team 3 review, section 6 6.1 window quality |
+| `rr_band` | `(0.92, 1.16)` | published | Pan & Tompkins 1985: beat gaps outside 92-116% of the running average are irregular; Team 1, Pan-Tompkins study (Dec 31, proposed) |
+| `rr_avg_n` | `8` | published | Pan & Tompkins 1985: running average of the last 8 beat gaps |
+| `hrv_drop_rr_irregular` | `True` | **needs-review** | Team 1, Pan-Tompkins study (Dec 31, proposed): drop irregular beat gaps before HRV; on synthetic data the band flags a third of gaps at 130 bpm, so this may bias RMSSD |
 
 ## baseline
 
@@ -72,6 +84,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `drift_pause_days` | `7.0` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: when the drift check fires, pause offers and relearn for 7 days |
 | `exclude_after_exercise_s` | `5400.0` | team-default | Team 3 6.4: HR only, no HRV, for about 90 min after exercise; also kept out of the baseline |
 | `exclude_around_episode_s` | `1800.0` | developer | Developer guess: calm windows within 30 min of a flagged episode stay out of the baseline (Team 3 12.3: flagged episodes left out) |
+| `exclude_flagged_surges` | `True` | team-default | Team 1, Pan-Tompkins study (Dec 31, proposed): flagged surges never feed the resting baseline |
 | `hrv_avg_days` | `7` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: lnRMSSD 7-day rolling average (AIS guide, Plews) |
 | `hrv_min_good_nights` | `3` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: valid only with at least 3 good nights in 7 |
 | `hrv_typical_days` | `60` | team-default | Team 3 doc section 12 (Phase B day 2) 12.3: compared with a 60-day typical value |
@@ -137,6 +150,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `irregular_beat_frac` | `0.15` | **needs-review** | Developer guess: share of timing-only rejects that makes one 60 s reading count as irregular. Replaces the unsourced 10% rule |
 | `irregular_min_readings` | `10` | **needs-review** | Feasibility Report: repeated readings over at least 30 min (Lubitz 2022; Perez 2019 repeated readings 84% vs 71% for one) |
 | `irregular_reading_share` | `0.8` | **needs-review** | Developer guess: share of 60 s readings that must look irregular across the 30 min |
+| `irregular_measure` | `'neighbour'` | **needs-review** | Team 1, Pan-Tompkins study (Dec 31, proposed): irregular rhythm from the 92-116% band, or the day-2 neighbour test (default, because the band is tight) |
 | `trembling_confirm_s` | `60.0` | **needs-review** | Team 2 sensing doc section 12 (Phase B day 2): a peak heart rate from a trembling window counts only if the next minute agrees |
 | `weak_pulse_drop` | `0.4` | **needs-review** | Team 3 6.1: log a sudden fall in accepted beats while still, never treat it as normal; size is a developer guess |
 | `weak_pulse_floor` | `0.4` | **needs-review** | Developer guess, as above |
@@ -147,6 +161,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 
 | Parameter | Default | Status | Source |
 |---|---|---|---|
+| `offer_lockout_s` | `1800.0` | **needs-review** | Team 1, Pan-Tompkins study (Dec 31, proposed): one offer per episode, 30-min same-episode lockout (Pan-Tompkins refractory period carried to episodes) |
 | `pacer_inhale_s` | `4.0` | published | You et al. 2021 (6 breaths/min); Team 3 6.5 |
 | `pacer_exhale_s` | `6.0` | published | You et al. 2021; Team 3 6.5 |
 | `pacer_min_minutes` | `5.0` | team-default | Team 3 review, section 6 6.5 (at least 5 min) |
@@ -250,4 +265,24 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `answer_drop` | `0.1` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): if a wearer's answers drop by more than about 10% in a week, switch the evening check to every other day; read here as 10 percentage points, week on week |
 | `answer_rate_min_prompts` | `3` | developer | Developer guess: a week needs at least 3 evening checks before its answer rate is compared |
 | `symptom_questions` | `True` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): three skippable symptom questions, only after a sudden-fear tap |
+| `shadow_gate_preset` | `''` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): the daily preset runs silently and lists possible episodes for the evening check |
+
+## adaptive
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `enabled` | `True` | **needs-review** | Team 1, Pan-Tompkins study (Dec 31, proposed): two running levels per person with the threshold between them |
+| `weight` | `0.125` | published | Pan & Tompkins 1985: running levels move 1/8 toward each new peak; Team 1, Pan-Tompkins study (Dec 31, proposed) |
+| `position` | `0.25` | team-default | Team 1, Pan-Tompkins study (Dec 31, proposed): the preset sets where the threshold sits between ordinary surges and confirmed episodes (Pan & Tompkins 1985 used 0.25) |
+| `min_confirmed` | `5` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): after 5-10 confirmed episodes |
+| `min_rise_bpm` | `8.0` | developer | Developer guess: the per-person threshold never drops under 8 bpm above resting |
+| `min_sd` | `2.0` | **needs-review** | Team 1, Pan-Tompkins study (Dec 31, proposed): cap the threshold with the stable 28-day baseline; 2 SD is a developer placeholder |
+| `max_rise_bpm` | `40.0` | developer | Developer guess: the per-person threshold never rises over 40 bpm above resting |
+| `lookback_s` | `3600.0` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): look back 60 min when the wearer taps the pacer or reports an episode |
+| `lookback_z` | `1.0` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): the look-back uses a lower threshold; z 1.0 is a developer placeholder |
+| `lookback_gap_s` | `120.0` | developer | Developer guess: a rise stays one stretch across gaps up to 2 min |
+| `searchback_s` | `1800.0` | team-default | Team 1, Pan-Tompkins study (Dec 31, proposed): a reported panic with no offer keeps the biggest near-miss of the prior 30 min |
+| `report_after` | `5` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): 5-10 confirmed episodes show whether the heart-rate gate works for the person |
+| `works_share` | `0.5` | developer | Developer guess: the gate works for the person if it opened for at least half their confirmed episodes |
+| `gate_match_before_s` | `600.0` | developer | Developer guess: a gate opening up to 10 min before the label counts for that episode |
 

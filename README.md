@@ -25,6 +25,7 @@ src/closed_loop/
   actions.py         haptic tap and breathing pacer
   recovery.py        watching the cue while it runs, and the 30-minute recovery log after it
   presets.py         Team 3's two gate presets (1 unneeded offer a week, 1 a day) and Team 2's breathing cue v0.1
+  adaptive.py        Pan-Tompkins ideas: two running levels per person, the look-back and the per-person gate report
   labels.py          one label format, automatic labels, the evening check and progress toward 10 labels
   personalize.py     three-step personalizing: baseline, personal model once it beats generic, panic weighting later
   messages.py        every word the wearer sees

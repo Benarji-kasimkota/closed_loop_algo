@@ -197,6 +197,7 @@ class TwoCheck:
         self.results: list[TwoCheckResult] = []
         self.last_steps_t = float("-inf")  # last window with walking motion (Team 3 day 4)
         self.resting_hr: float | None = None
+        self.min_rise_override: float | None = None  # the per-person threshold (adaptive.py, Dec 31)
 
     # ------------------------------------------------------------------
     @property
@@ -236,7 +237,8 @@ class TwoCheck:
         if len(new) < c.min_readings:
             return False
         rest = self.resting_hr
-        if c.gate_min_rise_bpm > 0 and rest is None:
+        min_rise = c.gate_min_rise_bpm if self.min_rise_override is None else self.min_rise_override
+        if min_rise > 0 and rest is None:
             return False
 
         def raised(es) -> bool:
@@ -244,10 +246,15 @@ class TwoCheck:
             ok = all(e.still and (e.awake or not c.gate_needs_awake) for e in es)
             if not (ok and zs and float(np.median(zs)) >= c.gate_hr_z):
                 return False
-            return c.gate_min_rise_bpm <= 0 or float(np.median([e.hr for e in es])) - rest >= c.gate_min_rise_bpm
+            return min_rise <= 0 or float(np.median([e.hr for e in es])) - rest >= min_rise
 
         flags = [raised(es) for _, _, es in new]
         return flags[-1] and sum(flags) / len(flags) >= c.gate_share
+
+    def gate_only(self, now: float) -> bool:
+        """Run the gate alone, with no tests (Team 3, Dec 31: the silent preset only lists)."""
+        self.gate_open = self._gate(now)
+        return self.gate_open
 
     def step(self, now: float, f: Features, baseline: Baseline) -> TwoCheckResult | None:
         """Call once per window after push(). Returns a result when the tests ran."""

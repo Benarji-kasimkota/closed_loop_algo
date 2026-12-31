@@ -44,6 +44,11 @@ GATE_PRESETS: dict[str, dict] = {
             "two_check.offers_per_week_for_alpha": 1.0,
             "action.max_gentle_offers_per_week": 1,
             "action.wearer_pacer_button": True,
+            # Pan-Tompkins inputs (Dec 31, modelled): Team 3 runs the daily preset silently to
+            # list possible episodes for the evening check; Team 1 sets the per-person
+            # threshold halfway between ordinary surges and confirmed episodes
+            "labels.shadow_gate_preset": "one_a_day",
+            "adaptive.position": 0.5,
         },
     },
     "one_a_day": {
@@ -62,6 +67,7 @@ GATE_PRESETS: dict[str, dict] = {
             "two_check.offers_per_week_for_alpha": 7.0,
             "action.max_gentle_offers_per_week": 7,
             "action.wearer_pacer_button": True,
+            "adaptive.position": 0.25,
         },
     },
 }

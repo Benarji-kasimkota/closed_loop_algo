@@ -18,6 +18,10 @@ Per window:
     (Elgendi 2016: best of eight scores, but on finger PPG at rest); it does
     not change the grade yet.
 
+Team 2, section 15 (Dec 31): each part's signal-to-noise ratio (power at the pulse
+rate and its double against the rest of the 0.5-8 Hz band) is another grade input. A
+part below ``grade_min_snr_db`` is poor. Placeholder: tune on PPG-DaLiA.
+
 A poor part counts as unknown: never calm, never an attack.
 """
 
@@ -41,6 +45,7 @@ class WindowGrade:
     rhythm_locked: bool
     motion_limited: tuple  # True where a part was held at fair by movement
     skewness: float | None
+    snr_db: tuple = ()  # one per 10 s part, None where there is no pulse rate
 
     @property
     def usable(self) -> int:
@@ -58,6 +63,24 @@ def skewness(x: np.ndarray) -> float | None:
         return None
     z = (x - np.mean(x)) / np.std(x)
     return float(np.mean(z**3))
+
+
+def snr_db(x: np.ndarray, fs: float, pulse_bpm: float | None, band=(0.5, 8.0), half_width_hz: float = 0.2) -> float | None:
+    """Power at the pulse rate and its double, against the rest of the band, in dB."""
+    x = np.asarray(x, dtype=float)
+    if pulse_bpm is None or len(x) < int(2 * fs):
+        return None
+    x = (x - np.mean(x)) * np.hanning(len(x))
+    p = np.abs(np.fft.rfft(x)) ** 2
+    f = np.fft.rfftfreq(len(x), 1.0 / fs)
+    inband = (f >= band[0]) & (f <= band[1])
+    f0 = pulse_bpm / 60.0
+    sig = inband & ((np.abs(f - f0) <= half_width_hz) | (np.abs(f - 2 * f0) <= half_width_hz))
+    noise = inband & ~sig
+    ps, pn = float(np.sum(p[sig])), float(np.sum(p[noise]))
+    if ps <= 0 or pn <= 0:
+        return None
+    return float(10.0 * np.log10(ps / pn))
 
 
 def rhythm_lock(acc: np.ndarray, pulse_bpm: float | None, cfg: SignalConfig) -> bool:
@@ -91,6 +114,8 @@ def grade_window(ppg_filtered: np.ndarray, beat_times_s: np.ndarray, bq: BeatQua
         else:
             move.append(motion_mod.vector_sd(a))
 
+    snrs = tuple(snr_db(ppg_filtered[int(lo * cfg.ppg_fs):int(hi * cfg.ppg_fs)], cfg.ppg_fs, pulse_bpm, cfg.ppg_band_hz)
+                 for lo, hi in bounds)
     parts, limited = [], []
     ends = np.asarray(beat_times_s[1:], dtype=float) if len(beat_times_s) > 1 else np.array([])
     for k, (lo, hi) in enumerate(bounds):
@@ -106,7 +131,8 @@ def grade_window(ppg_filtered: np.ndarray, beat_times_s: np.ndarray, bq: BeatQua
         shape_bad = False
         if shape_corr is not None and len(shape_corr) == len(bq.ibis_ms) and n:
             shape_bad = float(np.median(np.asarray(shape_corr)[m])) < cfg.grade_min_template_corr
-        if n == 0 or marked > cfg.grade_poor_marked_frac or clean_s < cfg.grade_min_clean_s or shape_bad:
+        low_snr = cfg.grade_min_snr_db is not None and snrs[k] is not None and snrs[k] < cfg.grade_min_snr_db
+        if n == 0 or marked > cfg.grade_poor_marked_frac or clean_s < cfg.grade_min_clean_s or shape_bad or low_snr:
             parts.append(POOR)
             limited.append(False)
         elif move[k] >= cfg.grade_fair_motion_sd_g:
@@ -119,4 +145,4 @@ def grade_window(ppg_filtered: np.ndarray, beat_times_s: np.ndarray, bq: BeatQua
     sk = None
     if len(ppg_filtered):
         sk = skewness(ppg_filtered)
-    return WindowGrade(tuple(parts), bounds, locked, tuple(limited), sk)
+    return WindowGrade(tuple(parts), bounds, locked, tuple(limited), sk, snrs)
