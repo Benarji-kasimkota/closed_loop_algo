@@ -34,6 +34,7 @@ src/closed_loop/
   harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests
 tools/
   run_public_tests.py  runs the harness on datasets you downloaded
+  run_lab_round.py     one resumable round over every dataset listed in a JSON file (datasets.example.json)
   parameter_table.py   writes docs/PARAMETERS.md
 docs/
   DESIGN.md          design spec, each choice traced to a team finding or paper

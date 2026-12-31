@@ -86,6 +86,17 @@ Runtime: replay takes about 23 ms per 10-second step on this computer, so about 
 
 What a pass can show and what it can't: see Team 3 11.4. A pass means ready for the pilot, not that the device detects panic.
 
+## One round on every dataset (Phase B day 5, Dec 31)
+
+`tools/run_lab_round.py` runs the harness on every dataset listed in one JSON file, one dataset at a time, on your own laptop. Copy `tools/datasets.example.json`, fill in the folders you have, then:
+
+```
+python tools/run_lab_round.py datasets.json --check
+python tools/run_lab_round.py datasets.json --out results
+```
+
+`--check` loads each dataset and prints its recordings, hours and a rough run time, without replaying anything. A run writes `results/<run>/<dataset>/` (pass limits, results, summary) and `results/<run>/round.md`, which puts the datasets side by side. A dataset that fails to load is recorded with its error and the rest go on. If the run stops, `--resume results/<run>` skips the datasets that finished; it refuses to resume with a different config, so one round uses one config. The time estimate uses the developers' computer (about 23 ms per 10 s step) and counts one replay per preset and three more for T7 on lab sessions.
+
 ## Chest-strap ECG reference (Pan-Tompkins inputs, Dec 31)
 
 When the pilot adds a chest-strap ECG as the reference for wrist beats, Teams 2 and 3 recommend a modern detector (NeuroKit's, the UNSW detector or Pan-Tompkins++) rather than plain Pan-Tompkins, which scores under 80% F1 on noisy ECG. The harness's own ECG reference for WESAD is unchanged. The new beat rules (lockout, second hump, second look, signal-to-noise) are tested on synthetic data only (`tests/test_pan_tompkins.py`).
