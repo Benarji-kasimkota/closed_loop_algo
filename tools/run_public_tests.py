@@ -65,6 +65,8 @@ def summary_md(res: dict) -> str:
     if "T4_presets" in by_test:
         lines += presets_md(by_test.pop("T4_presets"))
         by_test.pop("T4_episodes", None)
+    if "T11_shape" in by_test:
+        lines += shape_md(by_test.pop("T11_shape"))
     for test in sorted(by_test, key=lambda t: (len(t), t)):
         rows = by_test[test]
         lines.append(f"## {test}")
@@ -87,6 +89,37 @@ def summary_md(res: dict) -> str:
     lines.append("")
     lines.append("A pass means ready for the pilot, not that the device detects panic (Team 3 11.4).")
     return "\n".join(lines)
+
+
+def shape_md(rows: list) -> list[str]:
+    """Team 3's shape round (T11): one block per preset, the pass marks first."""
+    out = ["## T11 shape rules (Team 3 sec 14: rise-slope and two-signal)", ""]
+    for r in rows:
+        o = r["openings"]
+        out.append(f"### {r['preset']} ({r['recordings']} recordings)")
+        out.append(f"- Openings in the stress task: off {o['off']['during']}, on {o['on']['during']}, "
+                   f"veto {o['veto']['during']}; outside it: off {o['off']['outside']}, on {o['on']['outside']}")
+        r12 = r.get("R1") or r.get("R2")
+        k12 = "R1" if r.get("R1") else "R2"
+        extra = "" if k12 == "R1" else f" ({r12['waking_hours']} of {r12.get('full_pass_needs_hours')} waking hours)"
+        out.append(f"- {k12}: {r12['openings_outside_stress']} outside the stress task, pass {r12['pass']}{extra}")
+        out.append(f"- R3: kept {_f(r['R3']['kept_on'])} (veto {_f(r['R3']['kept_veto'])}), pass {r['R3']['pass']}")
+        out.append(f"- R4: removed {_f(r['R4']['removed'])} of {r['R4']['outside_openings_off']}, pass {r['R4']['pass']}")
+        for gap, g in r["R5"].items():
+            sh = g["pass_share"]
+            out.append(f"- R5 (pre-level gap {int(gap) // 60} min, {g['quiet_stretches']} quiet stretches): "
+                       f"fast {_f(sh['fast'])}, slow {_f(sh['slow'])}, late jump {_f(sh['late_jump'])}; "
+                       f"slow read as slow {g['by_kind']['slow'].get('read_slow', 0)} of {g['by_kind']['slow'].get('n', 0)}")
+        out.append(f"- R6: safety identical {r['R6']['safety_identical']}")
+        u = r["unknown_4_vs_5"]
+        if u.get("unknown_share_4_of_6") is not None:
+            out.append(f"- Unknown stress-task minutes: 5 of 6 {_f(u['unknown_share_5_of_6'])}, "
+                       f"4 of 6 {_f(u['unknown_share_4_of_6'])}; keep 5 of 6: {u['keep_5_of_6']}")
+        cb = ", ".join(f"{k} {v['caught_on']}/{v['stress_tasks']}" for k, v in r["catch_by_onset"].items() if v["stress_tasks"])
+        if cb:
+            out.append(f"- Stress tasks still caught with the rules on, by onset: {cb}")
+        out.append("")
+    return out
 
 
 def _f(v, nd=2):
@@ -130,6 +163,7 @@ def main() -> None:
     ap.add_argument("--presets-file", type=Path,
                     help="JSON gate presets (same shape as closed_loop.presets.GATE_PRESETS); replaces built-ins of the same name")
     ap.add_argument("--gate-preset", help="run the main tests with this preset applied, e.g. one_a_day")
+    ap.add_argument("--shape", action="store_true", help="also run Team 3's shape round (T11, R1-R6)")
     a = ap.parse_args()
     if a.list:
         for name, fn in sorted(loaders.LOADERS.items()):
@@ -160,7 +194,7 @@ def main() -> None:
         raise SystemExit("no recordings found")
     print(f"{len(recs)} recordings: " + ", ".join(f"{r.dataset}/{r.subject}" for r in recs))
 
-    res = runner.run_all(recs, cfg, limits, quick=a.quick, presets=presets)
+    res = runner.run_all(recs, cfg, limits, quick=a.quick, presets=presets, shape=a.shape)
     (run_dir / "results.json").write_text(json.dumps(res, indent=2, default=str))
     (run_dir / "summary.md").write_text(summary_md(res))
     print(f"results in {run_dir}")

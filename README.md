@@ -12,7 +12,8 @@ This repository belongs to the stress-wearable research lab. The model is drafte
 src/closed_loop/
   config.py          every parameter, with its status and source (PROVENANCE)
   records.py         data records passed between layers
-  dsp/               filters, PPG beats, motion and trembling, beat quality, signal grade, beat-shape template, breathing, EDA
+  dsp/               filters, PPG beats, motion and trembling, beat quality, signal grade, beat-shape template, breathing, EDA,
+                     pulse quality records (day 5)
   features.py        one feature record per 60 s window
   baseline.py        the wearer's own calm baseline by time of day; z scores
   drift.py           Kernel Landmarks two-sample test for weekly baseline drift
@@ -25,15 +26,18 @@ src/closed_loop/
   actions.py         haptic tap and breathing pacer
   recovery.py        watching the cue while it runs, and the 30-minute recovery log after it
   presets.py         Team 3's two gate presets (1 unneeded offer a week, 1 a day) and Team 2's breathing cue v0.1
-  adaptive.py        Pan-Tompkins ideas: two running levels per person, the look-back and the per-person gate report
+  adaptive.py        Pan-Tompkins ideas: two running levels per person, the look-back and the per-person gate report;
+                     day 5: which labels move the levels (LevelRules)
+  shape_rules.py     Team 3's rise-slope and two-signal rules (day 5, off by default)
   labels.py          one label format, automatic labels, the evening check and progress toward 10 labels
   personalize.py     three-step personalizing: baseline, personal model once it beats generic, panic weighting later
   messages.py        every word the wearer sees
   classifier.py      label store and the hard rules a personal model must keep
   pipeline.py        ClosedLoop: wires it all together
-  harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests
+  harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests, shape round (T11)
 tools/
   run_public_tests.py  runs the harness on datasets you downloaded
+  run_lab_round.py     one resumable round over every dataset listed in a JSON file (datasets.example.json)
   parameter_table.py   writes docs/PARAMETERS.md
 docs/
   DESIGN.md          design spec, each choice traced to a team finding or paper

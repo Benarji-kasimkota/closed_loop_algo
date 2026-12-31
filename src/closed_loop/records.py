@@ -87,6 +87,11 @@ class Features:
     rr_irregular_frac: float = 0.0  # share of intervals outside 92-116% of the running average
     snr_db: float | None = None  # median signal-to-noise ratio of the 10 s parts
     recovered_beats: int = 0  # beats found on the second look, used for heart rate only
+    # Team 2's motion-aware pulse quality (sensing doc section 16, Dec 31)
+    quality_records: list | None = None  # one dict per 10 s part: grade, agree, motion, set_by, ...
+    pulse_grade: str = "unknown"  # the window's grade from those records
+    minute_agrees: bool | None = None  # True if >= 5 of 6 parts pass; None is unknown (Team 3 14.3)
+    spectral_hr: float | None = None  # heart rate from the window's spectrum
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__dataclass_fields__}

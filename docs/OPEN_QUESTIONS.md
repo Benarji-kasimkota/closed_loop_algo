@@ -156,3 +156,20 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 2. "Gate opened" for the per-person report means a live or silent opening from 10 minutes before the label to the label. Is that window right?
 3. The rise-slope rule and two-signal agreement are left for replay testing. Which should come first?
 
+## Day 5 questions (Dec 31)
+
+### For Team 1 (Psychology)
+1. The first choice now says "Panic or sudden fear", as your day 5 wording asks. Day 4's test said no label should name panic. The new test only checks that no heart rate, score or guess reaches the wearer. Please confirm the change.
+2. Passive context (rises after steps) counting toward the ordinary level: your day 5 Inputs count it, but Team 3 said on Dec 31 that only the wearer's labels move the levels. It is off (`adaptive.ordinary_from_auto`). Which do you want?
+3. "Nothing I noticed" now teaches the ordinary level once its day closes with no panic label. Is that what you meant, or should only "something physical" count?
+4. A day's ordinary answers wait 36 h before they count, so a late panic answer can still cancel them. Is 36 h right?
+
+### For Team 2 (Sensing and touch therapy)
+1. The quality records are written but do not set the grade until the PPG-DaLiA and WESAD comparison (each step alone, the accelerometer alone, the old SNR check). The comparison against the chest ECG is not built yet; it needs the ECG beats from the harness's T1. Should it come before or after the shape round?
+2. On synthetic arm swing, at least half the parts are graded poor. Synthetic motion is simple; real wrist motion will be harder.
+
+### For Team 3 (Algorithm)
+1. **Pre-level gap.** Answered by Team 3 (sec 14.2, Dec 31): the gap is now 40 minutes, at least the per-person cap, and the shape round reports 15 and 40 minutes side by side.
+2. **Drift guard window.** Answered by Team 3 (sec 14.2, Dec 31): the 2 h window now ends where the pre-level starts, has no vote with under 60 good minutes, and a pre-level with under 6 good minutes takes the slow-rise path instead of blocking. In the shape round's injected rises the stretch has no 2 h of history before the pre-level, so the drift guard has no vote there.
+3. **Per-person limit** is taken literally: 1.5 times the slowest confirmed rise after 3 days, capped at 40 minutes, with no floor, so a person whose episodes all rose in 3 minutes gets a 4.5 min limit. Is a floor (for example the 10 min default) wanted?
+4. With the base 5 min held window (the presets use 10), a 3 min late jump is more than half the window, so it is sometimes read as a slow rise. Should the late-jump test use the minutes before the jump instead of the held median?

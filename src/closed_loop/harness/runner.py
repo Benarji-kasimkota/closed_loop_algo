@@ -66,6 +66,12 @@ DEFAULT_LIMITS = {
     "T5": {"offers_during_exercise": 0},
     "T7": {"report_only": True, "drop_fractions": [0.1, 0.3, 0.5]},
     "T10": {"countdown_starts_in_healthy_data": 0},
+    "T11_shape": {"_note": "Team 3 sec 14 (Dec 31) pass marks for the rise-slope and two-signal rules",
+                  "R1_daily_openings_outside_stress": 0, "R2_weekly_openings_outside_stress": 0,
+                  "R2_full_pass_hours": 336, "R3_keep_stress_openings": 0.8, "R3_keep_stress_openings_veto": 0.7,
+                  "R4_remove_outside_openings": 0.3, "R4_min_openings": 5, "R5_per_type": 200,
+                  "R6_safety_identical": True, "unknown_4_of_6_drop_share": 0.2,
+                  "compare_pre_gap_s": [900, 2400]},
 }
 
 
@@ -198,6 +204,8 @@ def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offer
                                                 and a.params.get("started_by") == "wearer"),
                      "evening_surges": sum(len(a.params.get("surges", [])) for a in acts
                                            if a.command == Command.PHONE_EVENING_CHECK),
+                     "shape": None if d.two_check is None else (d.two_check.get("shape") or {}).get("action"),
+                     "minute_agrees": f.minute_agrees, "hr_ok": bool(f.hr_ok),
                      "event": rec.event_class(t - 1e-6, near_s)})
     labels = {"auto_labels": sum(1 for x in loop.label_log.labels if x.source.startswith("auto_")),
               "evening_checks": len(loop.evening.prompts),
@@ -654,8 +662,9 @@ NOT_RUNNABLE = [
 
 
 def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict | None = None, quick: bool = False,
-            presets: dict | None = None) -> dict:
-    """presets: gate presets to score side by side (T4_presets); None skips them."""
+            presets: dict | None = None, shape: bool = False) -> dict:
+    """presets: gate presets to score side by side (T4_presets); None skips them.
+    shape: also run Team 3's shape round (T11, R1-R6) for each preset (or the main config)."""
     cfg = cfg or Config()
     limits = limits or DEFAULT_LIMITS
     res = {"header": frozen_header(cfg, limits), "results": []}
@@ -665,10 +674,16 @@ def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict
         res["header"]["gate_presets"] = {n: {"config_hash": config_hash(c), **presets[n]} for n, c in pr.cfgs.items()}
     near = float(limits.get("T4", {}).get("false_alarm_min_distance_s", EVENT_NEAR_S))
     res["header"]["false_alarm_min_distance_s"] = near
+    sr = None
+    if shape:
+        from .shape_round import ShapeRun
+        sr = ShapeRun(cfg, presets or {"main": {}}, limits)
     for rec in recordings:
         rep = replay(rec, cfg, near_s=near)
         if pr is not None:
             pr.add(rec, rep)
+        if sr is not None:
+            sr.add(rec)
         res["results"] += t1_beats(rec, cfg)
         res["results"] += t2_safety_under_motion(rec, cfg, rep)
         res["results"] += t4_t5_false_alarms(rec, cfg, rep)
@@ -683,6 +698,8 @@ def run_all(recordings: list[Recording], cfg: Config | None = None, limits: dict
     res["results"].append(t4_offer_rate_proof(res["results"], limits))
     if pr is not None:
         res["results"] += pr.results()
+    if sr is not None:
+        res["results"] += sr.results()
     res["results"] += NOT_RUNNABLE
     res["pass"] = judge(res["results"], limits)
     return res
@@ -713,6 +730,8 @@ def judge(results: list[dict], limits: dict) -> dict:
                 "enough_hours": r["enough_hours"], "missed_episodes": r["missed_episodes"],
                 "countable_episodes": r["countable_episodes"], "startup_week_ok": r["startup_week_ok"],
                 "labelled_episodes_per_waking_week": r["labelled_episodes_per_waking_week"]}
+        if r.get("test") == "T11_shape":
+            verdict.setdefault("T11_shape", {})[r["preset"]] = {k: r[k] for k in ("R1", "R2", "R3", "R4", "R5", "R6", "unknown_4_vs_5")}
     verdict["note"] = ("T1 and T4 are reported, not judged here: T1 needs pyPPG, T4's limit applies to the nurses' data. "
                        "T4_proof shows whether the recordings are long enough to show under 1 unneeded offer a week.")
     return verdict

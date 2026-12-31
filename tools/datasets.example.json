@@ -1,0 +1,11 @@
+{
+  "_note": "Copy to datasets.json and fill in the folders you have downloaded. Set enabled to false, or delete the entry, for any you don't have. utc_offset_h is the wearers' offset from UTC in hours, for loaders that take one. Check each dataset's licence before use.",
+  "datasets": [
+    {"name": "wesad", "path": "C:/data/WESAD", "enabled": true},
+    {"name": "dalia", "path": "C:/data/PPG_FieldStudy", "enabled": true},
+    {"name": "exam", "path": "C:/data/wearable-exam-stress", "enabled": false},
+    {"name": "nurse", "path": "C:/data/nurse-stress", "enabled": false},
+    {"name": "adarp", "path": "C:/data/ADARP", "enabled": false, "utc_offset_h": null, "_note": "ADARP does not state the wearers' time zone; without an offset it runs as short sessions, not long-wear"},
+    {"name": "big_ideas", "path": "C:/data/big-ideas-glycemic-wearable-health-1.1.3", "enabled": false}
+  ]
+}
