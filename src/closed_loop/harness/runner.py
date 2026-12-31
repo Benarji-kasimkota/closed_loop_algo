@@ -71,7 +71,7 @@ DEFAULT_LIMITS = {
                   "R2_full_pass_hours": 336, "R3_keep_stress_openings": 0.8, "R3_keep_stress_openings_veto": 0.7,
                   "R4_remove_outside_openings": 0.3, "R4_min_openings": 5, "R5_per_type": 200,
                   "R6_safety_identical": True, "unknown_4_of_6_drop_share": 0.2,
-                  "compare_pre_gap_s": [900, 2100]},
+                  "compare_pre_gap_s": [900, 2400]},
 }
 
 

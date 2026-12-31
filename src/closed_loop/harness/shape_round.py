@@ -13,8 +13,9 @@ preset uses Team 3 14.3's looser minute (4 of 6 parts instead of 5 of 6) for com
   late jump), each read by the rise-slope rule. Fast rises and late jumps must keep their
   live offer; slow rises must take the extra-margin path or the evening list. How many slow
   rises were actually read as slow (rather than stopped by the drift guard) is reported
-  beside it. Run at each pre-level gap in
-  ``compare_pre_gap_s`` (Team 3's 15 min and a 35 min comparison).
+  beside it. The injected stretch has no 2 h of history before the pre-level, so the drift
+  guard has no vote there unless the recording itself provides it. Run at each pre-level gap in
+  ``compare_pre_gap_s`` (Team 3's old 15 min and the new 40 min, side by side).
 * R6: safety flags are the same, at the same times, with the rules off and on.
 
 Also reported: catch rate by onset type (each stress task's first opening with the rules

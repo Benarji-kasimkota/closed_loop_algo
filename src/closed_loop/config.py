@@ -381,7 +381,7 @@ class ShapeConfig:
 
     rise_slope: bool = False
     pre_len_s: float = 600.0
-    pre_gap_s: float = 900.0
+    pre_gap_s: float = 2400.0  # must be >= personal_cap_s (Team 3 14.2 fix)
     pre_min_good_minutes: int = 6
     low_frac: float = 0.2
     high_frac: float = 0.7
@@ -391,10 +391,12 @@ class ShapeConfig:
     slow_extra_bpm: float = 5.0
     drift_s: float = 7200.0
     drift_max_above_rest_bpm: float = 6.0
+    drift_ends_at_pre_level: bool = True
+    drift_min_good_minutes: int = 60
     personal_after_days: int = 3
     personal_factor: float = 1.5
     personal_cap_s: float = 2400.0
-    no_pre_level: str = "evening"  # "evening" (list it, no live offer) or "allow"
+    no_pre_level: str = "slow_path"  # "slow_path" (extra margin or evening list), "evening" or "allow"
     two_signal: bool = False  # Part A
     min_agree_share: float = 0.8
     eda_mode: str = "off"  # Part B: "off", "veto" or "require"
@@ -403,7 +405,7 @@ class ShapeConfig:
     eda_flat_scr_per_min: float = 0.5
     eda_rise_tonic_us: float = 0.05
     eda_rise_scr_per_min: float = 1.0
-    keep_s: float = 10800.0
+    keep_s: float = 11400.0
 
 
 @dataclass(frozen=True)
@@ -695,7 +697,7 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'pulse_quality.minute_min_pass': ('team-default', 'Team 3 doc section 14.3 (Dec 31): a minute agrees when 5 of its 6 ten-second parts pass; fewer is unknown. Replay also runs 4 of 6'),
     'shape.rise_slope': ('needs-review', 'Team 3 doc section 14.2 (Dec 31, starting value): off until the public-data round (R1-R6) has run'),
     'shape.pre_len_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): a 10-min pre-level'),
-    'shape.pre_gap_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): taken 15 min before the held window'),
+    'shape.pre_gap_s': ('team-default', 'Team 3 doc section 14.2 fix (Dec 31, starting value): ends 40 min before the held window, at least the 40-min per-person cap (was 15 min, which read long ramps as fast)'),
     'shape.pre_min_good_minutes': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): the pre-level needs 6 good minutes'),
     'shape.low_frac': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): rise time is from 20% of the rise'),
     'shape.high_frac': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): to 70% of the rise'),
@@ -703,12 +705,14 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'shape.late_jump_s': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): a late jump is the last 3 minutes'),
     'shape.late_jump_frac': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): rising by half the total rise or more counts as fast'),
     'shape.slow_extra_bpm': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): a slow rise gets a live offer only if it clears the gate by 5 bpm more for the whole window'),
-    'shape.drift_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): the drift guard looks at the 2 h before'),
+    'shape.drift_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): the drift guard looks at 2 h'),
+    'shape.drift_ends_at_pre_level': ('team-default', 'Team 3 doc section 14.2 fix (Dec 31): the 2 h drift window ends where the pre-level starts, so it never contains the ramp'),
+    'shape.drift_min_good_minutes': ('team-default', 'Team 3 doc section 14.2 fix (Dec 31): with under 60 good minutes in the 2 h the drift guard has no vote and does not block'),
     'shape.drift_max_above_rest_bpm': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): more than 6 bpm above resting over those 2 h goes to the evening list'),
     'shape.personal_after_days': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): after 3 days with a confirmed episode'),
     'shape.personal_factor': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): the fast limit becomes 1.5 times the slowest confirmed rise'),
     'shape.personal_cap_s': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): capped at 40 min'),
-    'shape.no_pre_level': ('developer', 'Developer choice: with too few good minutes for a pre-level the slope cannot be judged, so the moment goes to the evening list (Team 3 section 14 said fail)'),
+    'shape.no_pre_level': ('developer', 'Team 3 doc section 14.2 fix (Dec 31): a pre-level with under 6 good minutes takes the slow-rise path (extra margin for a live offer, otherwise the evening list) instead of blocking'),
     'shape.two_signal': ('needs-review', 'Team 3 doc section 14 (Dec 31, starting value): Part A off until the public-data round has run'),
     'shape.min_agree_share': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): at least 80% of held minutes agree, else the window is unknown (8 of 10 weekly, 4 of 5 daily)'),
     'shape.eda_mode': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): Part B is a setting off / veto / require; missing EDA never blocks'),
@@ -717,7 +721,7 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'shape.eda_flat_scr_per_min': ('developer', 'Developer placeholder (Dec 31); Team 3 to set: and fewer than 0.5 skin conductance responses a minute'),
     'shape.eda_rise_tonic_us': ('developer', "Developer placeholder (Dec 31); Team 3 to set: 'rising' tonic level climbs 0.05 uS or more"),
     'shape.eda_rise_scr_per_min': ('developer', 'Developer placeholder (Dec 31); Team 3 to set: or 1 or more responses a minute'),
-    'shape.keep_s': ('developer', 'Developer choice: keep 3 h of one-minute readings (2 h drift guard plus pre-level and held window)'),
+    'shape.keep_s': ('developer', 'Developer choice: keep 3 h 10 min of one-minute readings (2 h drift window, 10 min pre-level, 40 min gap, held window up to 10 min, plus slack)'),
     'adaptive.weight_live': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: a live tap moves a level by 1/8"),
     'adaptive.weight_evening': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an evening answer moves it by 1/16"),
     'adaptive.max_delay_h': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): ignore answers older than about 36 hours for level updates'),

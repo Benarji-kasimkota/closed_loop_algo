@@ -90,23 +90,60 @@ def test_fast_rise_keeps_the_live_offer():
 
 
 def test_slow_rise_needs_the_extra_margin_for_a_live_offer():
-    # a 30 min ramp, read with a 35 min pre-level gap so the whole ramp is seen
-    big = slope(flat_then(30, 30.0), pre_gap_s=2100, drift_max_above_rest_bpm=99)
+    # a 30 min ramp: the 40 min pre-level gap sees the whole ramp
+    big = slope(flat_then(30, 30.0))
     assert big.onset == SLOW and big.action == LIVE  # held 30 bpm over rest clears 12 + 5
-    small = slope(flat_then(30, 14.0), pre_gap_s=2100, drift_max_above_rest_bpm=99)
+    small = slope(flat_then(30, 14.0))
     assert small.onset == SLOW and small.action == EVENING
 
 
 def test_late_jump_counts_as_fast():
-    v = slope(flat_then(25, 30.0, jump=3), pre_gap_s=2100, drift_max_above_rest_bpm=99)
+    v = slope(flat_then(25, 30.0, jump=3))
     assert v.late_jump and v.onset == FAST and v.action == LIVE
 
 
-def test_drift_guard_and_missing_pre_level_go_to_the_evening_list():
-    drift = slope([75.0] * 150)  # sat 10 bpm over resting for hours
+def test_drift_guard_sends_hours_above_resting_to_the_evening_list():
+    drift = slope([75.0] * 180)  # sat 10 bpm over resting for hours
     assert drift.onset == NOT_JUDGED and drift.action == EVENING and "drift" in drift.reason
-    short = slope([None] * 40 + [80.0] * 10)
+
+
+def test_drift_window_ends_where_the_pre_level_starts():
+    # Team 3 14.2 fix: 3 h of flat history, then a 30 min ramp of 30 bpm. The ramp sits after
+    # the drift window, so it cannot trip the guard and is read as a slow rise
+    v = slope(flat_then(30, 30.0, pre=180))
+    assert v.onset == SLOW and v.action == LIVE and "drift" not in v.reason
+    # with 1 h of history and a 40 bpm ramp, the old window (ending at the held window, which
+    # holds the ramp) trips the guard; the new one has too few minutes to vote
+    hrs = flat_then(30, 40.0, pre=60)
+    assert slope(hrs).onset == SLOW
+    old = slope(hrs, drift_ends_at_pre_level=False, drift_min_good_minutes=6)
+    assert old.onset == NOT_JUDGED and "drift" in old.reason
+
+
+def test_drift_guard_has_no_vote_with_under_60_good_minutes():
+    # 59 good minutes 10 bpm over resting before the pre-level: no vote, so it does not block
+    # (190 minutes: the drift window is minutes 10-130, the pre-level 130-140, held 180-190)
+    hrs = [None] * 61 + [75.0] * 59 + [None] * 10 + [65.0] * 60
+    v = slope(hrs)
+    assert "drift" not in v.reason
+    hrs = [None] * 60 + [75.0] * 60 + [None] * 10 + [65.0] * 60
+    assert "drift" in slope(hrs).reason
+
+
+def test_missing_pre_level_takes_the_slow_rise_path():
+    short = slope([None] * 50 + [80.0] * 10)  # 80 is under 65 + 12 + 5
     assert short.onset == NOT_JUDGED and short.action == EVENING
+    high = slope([None] * 50 + [85.0] * 10)  # clears the gate by the extra 5 bpm
+    assert high.onset == NOT_JUDGED and high.action == LIVE
+    old = slope([None] * 50 + [85.0] * 10, no_pre_level="evening")
+    assert old.action == EVENING
+
+
+def test_pre_level_gap_must_cover_the_per_person_cap():
+    with pytest.raises(ValueError):
+        ShapeRules(ShapeConfig(rise_slope=True, pre_gap_s=900))
+    ShapeRules(ShapeConfig(rise_slope=True))  # 40 min gap, 40 min cap
+    ShapeRules(ShapeConfig(pre_gap_s=900))  # rule off: not checked
 
 
 def test_no_rise_leaves_the_normal_rules():
@@ -115,9 +152,9 @@ def test_no_rise_leaves_the_normal_rules():
 
 
 def test_team_3_pre_gap_reads_long_ramps_as_fast():
-    # Day 5 finding (OPEN_QUESTIONS): with the 15 min gap, a 30 min ramp starts before the
-    # pre-level ends, so only its last part is timed and it reads as fast
-    v = slope(flat_then(30, 30.0), drift_max_above_rest_bpm=99)
+    # Day 5 finding, fixed by Team 3's 40 min gap: with the old 15 min gap, a 30 min ramp
+    # starts before the pre-level ends, so only its last part is timed and it reads as fast
+    v = slope(flat_then(30, 30.0), pre_gap_s=900, drift_max_above_rest_bpm=99)
     assert v.onset == FAST
 
 
@@ -354,21 +391,21 @@ def test_openings_split_inside_and_outside_the_stress_task():
 def test_r5_injections_on_quiet_minutes():
     rows = fake_rows(6 * 150)  # flat quiet minutes
     cfg = Config()
-    for gap in (900, 2100):
+    for gap in (900, 2400):
         r5 = sr.r5_injections(rows, cfg, 20.0, 100, gap)
         bk = r5["by_kind"]
         assert r5["quiet_stretches"] == 1 and all(bk[k]["n"] == 100 for k in sr.KINDS)
         assert bk["fast"]["pass"] == 100
         assert bk["slow"]["evening"] + bk["slow"]["live"] == 100
-    # with the 35 min gap, no slow rise gets a live offer without the margin
-    assert sr.r5_injections(rows, cfg, 20.0, 100, 2100)["by_kind"]["slow"]["live_without_margin"] == 0
+    # with the 40 min gap, no slow rise gets a live offer without the margin
+    assert sr.r5_injections(rows, cfg, 20.0, 100, 2400)["by_kind"]["slow"]["live_without_margin"] == 0
 
 
 def test_team_3_gap_can_give_slow_rises_a_live_offer_without_the_margin():
     # Day 5 finding (OPEN_QUESTIONS): with only 37 quiet minutes of history (so the drift guard
     # has little to go on) and the 15 min gap, a 30 min ramp is timed from inside the ramp and
     # read as fast
-    cfg = replace(ShapeConfig(rise_slope=True), drift_max_above_rest_bpm=99)
+    cfg = replace(ShapeConfig(rise_slope=True), pre_gap_s=900, drift_max_above_rest_bpm=99)
     quiet = [66.0] * 37
     rows = inject_rise(quiet, 0.0, 26, 22.0, 10)
     t1 = rows[-1].t
@@ -404,3 +441,10 @@ def test_run_all_can_run_the_shape_round(monkeypatch):
     monkeypatch.setattr(sr.ShapeRun, "results", lambda self: [])
     import inspect
     assert "shape" in inspect.signature(runner.run_all).parameters
+
+
+def test_r5_late_jumps_keep_their_offer_with_the_40_min_gap():
+    # a jump of exactly half the rise counts as late, despite float rounding (found on day 5)
+    rows = fake_rows(6 * 240)
+    bk = sr.r5_injections(rows, Config(), 20.0, 200, 2400)["by_kind"]
+    assert bk["late_jump"]["pass"] == 200 and bk["slow"]["read_slow"] == 200 and bk["slow"]["pass"] == 200

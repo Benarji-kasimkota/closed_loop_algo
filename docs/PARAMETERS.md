@@ -320,7 +320,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 |---|---|---|---|
 | `rise_slope` | `False` | **needs-review** | Team 3 doc section 14.2 (Dec 31, starting value): off until the public-data round (R1-R6) has run |
 | `pre_len_s` | `600.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): a 10-min pre-level |
-| `pre_gap_s` | `900.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): taken 15 min before the held window |
+| `pre_gap_s` | `2400.0` | team-default | Team 3 doc section 14.2 fix (Dec 31, starting value): ends 40 min before the held window, at least the 40-min per-person cap (was 15 min, which read long ramps as fast) |
 | `pre_min_good_minutes` | `6` | team-default | Team 3 doc section 14 (Dec 31, starting value): the pre-level needs 6 good minutes |
 | `low_frac` | `0.2` | team-default | Team 3 doc section 14 (Dec 31, starting value): rise time is from 20% of the rise |
 | `high_frac` | `0.7` | team-default | Team 3 doc section 14 (Dec 31, starting value): to 70% of the rise |
@@ -328,12 +328,14 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `late_jump_s` | `180.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): a late jump is the last 3 minutes |
 | `late_jump_frac` | `0.5` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): rising by half the total rise or more counts as fast |
 | `slow_extra_bpm` | `5.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): a slow rise gets a live offer only if it clears the gate by 5 bpm more for the whole window |
-| `drift_s` | `7200.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): the drift guard looks at the 2 h before |
+| `drift_s` | `7200.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): the drift guard looks at 2 h |
 | `drift_max_above_rest_bpm` | `6.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): more than 6 bpm above resting over those 2 h goes to the evening list |
+| `drift_ends_at_pre_level` | `True` | team-default | Team 3 doc section 14.2 fix (Dec 31): the 2 h drift window ends where the pre-level starts, so it never contains the ramp |
+| `drift_min_good_minutes` | `60` | team-default | Team 3 doc section 14.2 fix (Dec 31): with under 60 good minutes in the 2 h the drift guard has no vote and does not block |
 | `personal_after_days` | `3` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): after 3 days with a confirmed episode |
 | `personal_factor` | `1.5` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): the fast limit becomes 1.5 times the slowest confirmed rise |
 | `personal_cap_s` | `2400.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): capped at 40 min |
-| `no_pre_level` | `'evening'` | developer | Developer choice: with too few good minutes for a pre-level the slope cannot be judged, so the moment goes to the evening list (Team 3 section 14 said fail) |
+| `no_pre_level` | `'slow_path'` | developer | Team 3 doc section 14.2 fix (Dec 31): a pre-level with under 6 good minutes takes the slow-rise path (extra margin for a live offer, otherwise the evening list) instead of blocking |
 | `two_signal` | `False` | **needs-review** | Team 3 doc section 14 (Dec 31, starting value): Part A off until the public-data round has run |
 | `min_agree_share` | `0.8` | team-default | Team 3 doc section 14 (Dec 31, starting value): at least 80% of held minutes agree, else the window is unknown (8 of 10 weekly, 4 of 5 daily) |
 | `eda_mode` | `'off'` | team-default | Team 3 doc section 14 (Dec 31, starting value): Part B is a setting off / veto / require; missing EDA never blocks |
@@ -342,5 +344,5 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `eda_flat_scr_per_min` | `0.5` | developer | Developer placeholder (Dec 31); Team 3 to set: and fewer than 0.5 skin conductance responses a minute |
 | `eda_rise_tonic_us` | `0.05` | developer | Developer placeholder (Dec 31); Team 3 to set: 'rising' tonic level climbs 0.05 uS or more |
 | `eda_rise_scr_per_min` | `1.0` | developer | Developer placeholder (Dec 31); Team 3 to set: or 1 or more responses a minute |
-| `keep_s` | `10800.0` | developer | Developer choice: keep 3 h of one-minute readings (2 h drift guard plus pre-level and held window) |
+| `keep_s` | `11400.0` | developer | Developer choice: keep 3 h 10 min of one-minute readings (2 h drift window, 10 min pre-level, 40 min gap, held window up to 10 min, plus slack) |
 

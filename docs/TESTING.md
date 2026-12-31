@@ -107,7 +107,7 @@ python tools/run_lab_round.py datasets.json --out results
 | R2 | the same, weekly preset | 0, and a full pass needs 336 waking hours of long-wear |
 | R3 | stress-task openings kept with the rules on (with the veto) | 80% (70%) |
 | R4 | openings outside the stress task removed | 30%, if at least 5 with the rules off |
-| R5 | injected rises (fast, slow, late jump) in the recording's own quiet minutes | every fast and late jump keeps its offer; no slow rise gets a live offer without the margin; at 15 and 35 min pre-level gaps |
+| R5 | injected rises (fast, slow, late jump) in the recording's own quiet minutes | every fast and late jump keeps its offer; no slow rise gets a live offer without the margin; at the old 15 min and the new 40 min pre-level gaps |
 | R6 | safety flags, rules off against on | identical |
 
 Also reported: stress tasks still caught with the rules on, by onset type, and the share of stress-task minutes marked unknown with 5 of 6 against 4 of 6 (keep 5 of 6 unless it drops more than 20% of stress-task openings, Team 3 14.3). Results go in `results.json` as `T11_shape` rows and in `summary.md`.
