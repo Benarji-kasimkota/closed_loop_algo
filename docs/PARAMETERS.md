@@ -266,6 +266,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `answer_rate_min_prompts` | `3` | developer | Developer guess: a week needs at least 3 evening checks before its answer rate is compared |
 | `symptom_questions` | `True` | **needs-review** | Team 1, Phase B day 4 (Dec 30, proposed): three skippable symptom questions, only after a sudden-fear tap |
 | `shadow_gate_preset` | `''` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): the daily preset runs silently and lists possible episodes for the evening check |
+| `symptoms_in_evening` | `True` | team-default | Team 1 review, Phase B day 5 (Dec 31): after a live panic tap offer the pacer at once and ask the symptom questions in the evening (Ehlers 1988) |
 
 ## adaptive
 
@@ -285,4 +286,61 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `report_after` | `5` | team-default | Team 3, Pan-Tompkins study (Dec 31, Team 3 doc section 13, proposed): 5-10 confirmed episodes show whether the heart-rate gate works for the person |
 | `works_share` | `0.5` | developer | Developer guess: the gate works for the person if it opened for at least half their confirmed episodes |
 | `gate_match_before_s` | `600.0` | developer | Developer guess: a gate opening up to 10 min before the label counts for that episode |
+| `weight_live` | `0.125` | team-default | Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: a live tap moves a level by 1/8 |
+| `weight_evening` | `0.0625` | team-default | Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an evening answer moves it by 1/16 |
+| `max_delay_h` | `36.0` | team-default | Team 1 review, Phase B day 5 (Dec 31): ignore answers older than about 36 hours for level updates |
+| `panic_min_symptoms` | `4` | team-default | Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an episode with fewer than 4 symptoms, or no fast build-up, moves neither level |
+| `one_move_per_day` | `True` | team-default | Team 1 review, Phase B day 5 (Dec 31): each level moves at most once a day (bad-day drift) |
+| `ordinary_from_auto` | `False` | **needs-review** | Team 1 day 5 counts passive context (rises with steps) for the ordinary level; Team 3 on Dec 31 said only the wearer's own labels move the levels. Off until they agree |
+| `episode_merge_s` | `1800.0` | team-default | Team 1 review, Phase B day 5 (Dec 31): a live tap and an evening moment within 30 min are one episode |
+| `match_tolerance_s` | `300.0` | developer | Developer guess: the wearer's stated start matches a rise if it falls within 5 min of it |
+| `min_answer_s` | `1.0` | team-default | Team 1 review, Phase B day 5 (Dec 31): answers under about 1 second a screen are low-confidence (common ESM check; Team 1 found no source for the cut-off) |
+
+## pulse_quality
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `enabled` | `True` | developer | Developer choice: write a quality record for every 10 s part |
+| `use_for_grade` | `False` | **needs-review** | Team 2 sensing doc section 16 (Dec 31, starting value): the records set the grade only after tuning on PPG-DaLiA leave-one-person-out; off in this draft |
+| `poor_below` | `0.8` | team-default | Team 2 sensing doc section 16 (Dec 31, starting value): a part is poor when its median beat likeness is below 0.80 |
+| `good_at` | `0.92` | published | Moscato et al. 2022 via Team 2: one template-correlation cut-off of 0.922 gave 92.5% accuracy on 24 h Empatica E4 data |
+| `template_beats` | `120` | developer | Developer guess: about two minutes of the person's recent good pulses |
+| `template_pass2_min_corr` | `0.8` | developer | Developer guess: second template pass keeps beats that match the first pass at 0.80 or more |
+| `template_points` | `32` | developer | Developer choice: each beat is resampled to 32 points before comparing |
+| `template_pre_frac` | `0.3` | developer | Developer choice: beat snippet starts 30% of the beat interval before the peak |
+| `template_post_frac` | `0.6` | developer | Developer choice: beat snippet ends 60% of the beat interval after the peak |
+| `min_beats_per_part` | `4` | developer | Developer guess: fewer than 4 beats in 10 s is poor (under 24 bpm or lost signal) |
+| `agree_bpm` | `8.0` | team-default | Team 2 sensing doc section 16 (Dec 31, starting value) and Team 3 Part A: the two heart-rate estimates agree within 8 bpm or 10% |
+| `agree_frac` | `0.1` | team-default | Team 2 sensing doc section 16 (Dec 31, starting value) and Team 3 Part A: or within 10% |
+| `minute_min_pass` | `5` | team-default | Team 3 doc section 14.3 (Dec 31): a minute agrees when 5 of its 6 ten-second parts pass; fewer is unknown. Replay also runs 4 of 6 |
+
+## shape
+
+| Parameter | Default | Status | Source |
+|---|---|---|---|
+| `rise_slope` | `False` | **needs-review** | Team 3 doc section 14.2 (Dec 31, starting value): off until the public-data round (R1-R6) has run |
+| `pre_len_s` | `600.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): a 10-min pre-level |
+| `pre_gap_s` | `900.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): taken 15 min before the held window |
+| `pre_min_good_minutes` | `6` | team-default | Team 3 doc section 14 (Dec 31, starting value): the pre-level needs 6 good minutes |
+| `low_frac` | `0.2` | team-default | Team 3 doc section 14 (Dec 31, starting value): rise time is from 20% of the rise |
+| `high_frac` | `0.7` | team-default | Team 3 doc section 14 (Dec 31, starting value): to 70% of the rise |
+| `fast_rise_s` | `600.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): a fast rise takes 10 min or less (also test 5 and 15) |
+| `late_jump_s` | `180.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): a late jump is the last 3 minutes |
+| `late_jump_frac` | `0.5` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): rising by half the total rise or more counts as fast |
+| `slow_extra_bpm` | `5.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): a slow rise gets a live offer only if it clears the gate by 5 bpm more for the whole window |
+| `drift_s` | `7200.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): the drift guard looks at the 2 h before |
+| `drift_max_above_rest_bpm` | `6.0` | team-default | Team 3 doc section 14 (Dec 31, starting value): more than 6 bpm above resting over those 2 h goes to the evening list |
+| `personal_after_days` | `3` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): after 3 days with a confirmed episode |
+| `personal_factor` | `1.5` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): the fast limit becomes 1.5 times the slowest confirmed rise |
+| `personal_cap_s` | `2400.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): capped at 40 min |
+| `no_pre_level` | `'evening'` | developer | Developer choice: with too few good minutes for a pre-level the slope cannot be judged, so the moment goes to the evening list (Team 3 section 14 said fail) |
+| `two_signal` | `False` | **needs-review** | Team 3 doc section 14 (Dec 31, starting value): Part A off until the public-data round has run |
+| `min_agree_share` | `0.8` | team-default | Team 3 doc section 14 (Dec 31, starting value): at least 80% of held minutes agree, else the window is unknown (8 of 10 weekly, 4 of 5 daily) |
+| `eda_mode` | `'off'` | team-default | Team 3 doc section 14 (Dec 31, starting value): Part B is a setting off / veto / require; missing EDA never blocks |
+| `eda_min_good_share` | `0.8` | developer | Developer placeholder (Dec 31); Team 3 to set: EDA counts as good when 80% of held minutes have a reading |
+| `eda_flat_tonic_us` | `0.02` | developer | Developer placeholder (Dec 31); Team 3 to set: 'clearly flat' tonic level changes by under 0.02 uS over the held window |
+| `eda_flat_scr_per_min` | `0.5` | developer | Developer placeholder (Dec 31); Team 3 to set: and fewer than 0.5 skin conductance responses a minute |
+| `eda_rise_tonic_us` | `0.05` | developer | Developer placeholder (Dec 31); Team 3 to set: 'rising' tonic level climbs 0.05 uS or more |
+| `eda_rise_scr_per_min` | `1.0` | developer | Developer placeholder (Dec 31); Team 3 to set: or 1 or more responses a minute |
+| `keep_s` | `10800.0` | developer | Developer choice: keep 3 h of one-minute readings (2 h drift guard plus pre-level and held window) |
 

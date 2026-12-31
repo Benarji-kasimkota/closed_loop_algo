@@ -42,7 +42,13 @@ def test_nothing_says_unconscious():
         assert "unconscious" not in text.lower() and "conscious" not in text.lower(), key
 
 
-def test_label_options_never_say_panic():
-    from closed_loop.messages import LABEL_OPTIONS
+def test_label_options_show_no_heart_rate_or_score():
+    # Team 1 day 5 (Dec 31): "Panic or sudden fear" is now named on purpose (the wearer's own
+    # word); what must never reach the wearer is a heart rate, a score or the model's guess
+    from closed_loop.messages import LABEL_OPTIONS, MESSAGES
     for key, text in LABEL_OPTIONS:
-        assert "panic" not in text.lower() and "panic" not in key
+        low = text.lower()
+        assert "bpm" not in low and "score" not in low and "heart rate" not in low
+    for k in ("evening_check", "evening_check_surge", "evening_check_done"):
+        low = MESSAGES[k].lower()
+        assert "bpm" not in low and "heart" not in low and "score" not in low

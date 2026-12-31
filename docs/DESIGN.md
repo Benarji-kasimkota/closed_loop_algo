@@ -243,7 +243,31 @@ Team 3, the gate in use:
 - The weekly preset is the only live one. It runs the daily preset silently (`labels.shadow_gate_preset`): a silent opening adds a possible episode to the evening check, or marks the surge it overlaps, and these come first in the evening list.
 - **Look-back**: when the wearer taps the pacer, reports an episode or answers a check-in, the model looks back up to 60 minutes at a lower threshold (z 1) for where the rise began, and stores it as the label's `onset_t` (and in the pacer action's `onset_t`).
 - **Per-person report** (`ClosedLoop.hr_gate_report`): of the wearer's confirmed episodes, how many had a gate (live or silent) open from 10 minutes before to the label. After 5, it says whether the heart-rate gate works for that person.
-- Team 3's rise-slope rule and two-signal agreement are not built; they need replay testing first.
+- Team 3's rise-slope rule and two-signal agreement were built on day 5 (5.12).
+
+### 5.12 Phase B day 5: pulse quality, shape rules and label rules (Teams 1, 2 and 3, Dec 31)
+
+All modelled and untested on real data; every number is a placeholder in the config (docs/PARAMETERS.md).
+
+Team 2, pulse quality (`dsp/pulse_quality.py`, sensing doc sec 16), where the day 4 signal-to-noise check failed on motion:
+- Each 10 s part gets one **quality record**: grade, whether the two heart-rate estimates agree, motion level, the step that set the grade, and pulse likeness.
+- The steps, in order: too few beats; the beat rhythm locked to the arm rhythm (accelerometer, only when not still); beat-interval heart rate against spectral heart rate (agree within the larger of 8 bpm and 10%); **likeness** of each pulse to a two-pass template of this person's recent still, good pulses (poor under 0.80, good at 0.92 or more, after Moscato 2022). The accelerometer is context, never the grade on its own.
+- A **minute agrees** when at least 5 of its 6 parts pass; fewer is unknown, never disagreement (Team 3 14.3).
+- The records are written for every window (`pulse_quality.enabled`) but set the grade only when `pulse_quality.use_for_grade` is on, after the public-data comparison.
+
+Team 3, shape rules (`shape_rules.py`, Team 3 doc sec 14). Both run only after the gate has opened and the two checks have passed, never touch the safety path, and are off by default:
+- **Rise-slope** (14.2): the pre-level is the median of 10 minutes ending 15 minutes before the held window; rise time is from 20% to 70% of the rise. A **drift guard** (the 2 h before sat over 6 bpm above resting) or a pre-level with under 6 good minutes sends the opening to the evening list. A rise of 10 minutes or less, or a **late jump** (the last 3 minutes carry half the rise or more), keeps the normal rules. A slower rise gets a live offer only if every held minute clears the gate by 5 bpm more; otherwise it goes to the evening list. After 3 days with a confirmed episode, the limit becomes 1.5 times the person's slowest confirmed rise, capped at 40 minutes. Rise times of confirmed episodes and near-misses are logged for the pilot.
+- **Two signals** (14.1): Part A needs 80% of held minutes to agree (Team 2's minute); otherwise the opening is unknown and gets no offer. Part B (skin conductance) is off, or a veto or a requirement; missing or poor skin conductance never blocks.
+- Precedence: unknown, then evening list, then live. An opening sent to the evening list joins the evening check as a possible episode.
+
+Team 1, labels (Team 1 review, day 5 Inputs, settled by Team 3 14.5):
+- Five choices in a fixed order: "Panic or sudden fear", "Stress or worry", "Something physical", "Nothing I noticed", "Don't remember". Old "not sure" answers become "don't remember".
+- The **evening check** shows at most 3 moments, one screen each, with only a time and a length: never a heart rate, a score, a guess or where the moment came from, so near-misses look exactly like offered moments. No prompt when nothing is listed.
+- The **live tap** asks "When did it start?" first. The wearer's start time is matched against the rises of the last 30 minutes; when two rises fit, the label is kept as a record only. A panic tap offers the pacer at once and leaves the three symptom questions (fast build-up, which of 13 symptoms, strength 0-10) to the evening. Chest pain, trouble breathing or choking tapped shows the 9-1-1 line.
+- Each label records its category, live tap or evening, hours of delay, the wearer's start time, the symptom answers, a low-confidence flag (under 1 s a screen) and an episode id (a live tap and an evening moment within 30 minutes are one episode).
+- **Which labels move the levels** (`adaptive.LevelRules`): the episode level moves only on a full-symptom panic label (fast build-up and at least 4 symptoms); limited-symptom answers are kept but move nothing. The ordinary level learns from "something physical" and "nothing I noticed" only once their day closes with no panic label. "Stress or worry" and "don't remember" move nothing. A live tap moves a level 1/8, an evening answer 1/16; answers over 36 h late, low-confidence ones, repeats of the same episode and two-candidate matches move nothing; each level moves at most once a day. The per-person threshold and report count days with a confirmed episode, not episodes.
+
+The shape round (`harness/shape_round.py`, T11) replays each preset with the rules off, on and on with the veto, and scores Team 3's pass marks R1-R6, catch rate by onset type and 4-of-6 against 5-of-6 minutes (docs/TESTING.md).
 
 ## 6. What is not in this draft
 

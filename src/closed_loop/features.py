@@ -26,10 +26,10 @@ import numpy as np
 from .config import Config
 from .dsp import eda as eda_mod
 from .dsp import grade as grade_mod
-from .dsp import motion, quality, respiration
+from .dsp import motion, pulse_quality, quality, respiration
 from .dsp.filters import bandpass
 from .dsp.ppg_peaks import detect_peaks, peak_times, refine_peaks, second_look
-from .dsp.safety_rate import safety_rate
+from .dsp.safety_rate import safety_rate, spectral_rate
 from .dsp.waveforms import WaveformModel
 from .records import Features, MotionClass, SensorWindow
 
@@ -43,7 +43,8 @@ def _drop_motor_peaks(peaks: np.ndarray, motor_on: np.ndarray | None, ppg_fs: fl
     return peaks[~m[idx]]
 
 
-def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = None) -> Features:
+def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = None,
+            pulses: pulse_quality.RecentPulses | None = None) -> Features:
     s = cfg.signal
     mres = motion.assess(window.acc, s, window.motor_on)
     mclass, intensity = mres.motion, mres.intensity
@@ -92,6 +93,18 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
             f.ibi_cv = float(np.std(bq.ibis_ms) / np.mean(bq.ibis_ms))
 
     g = grade_mod.grade_window(x, times, bq, corr, acc_kept, mres.trembling and mclass == MotionClass.STILL, f.safety_hr, s)
+    pq = cfg.pulse_quality
+    if pq.enabled:
+        # Team 2 section 16: one quality record per 10 s part (likeness, agreement, motion as context)
+        recs = pulse_quality.grade_parts(x, peaks, acc_kept, s, pq, pulses)
+        f.quality_records = [r.as_dict() for r in recs]
+        f.pulse_grade = pulse_quality.summary_grade(recs, s.grade_min_usable_subwindows)
+        f.minute_agrees = pulse_quality.minute_agrees(recs, pq)
+        f.spectral_hr = spectral_rate(x, s.ppg_fs)
+        if pq.use_for_grade and len(recs) == len(g.parts):
+            from dataclasses import replace as _replace
+            g = _replace(g, parts=tuple(r.grade for r in recs), motion_limited=tuple(False for _ in recs),
+                         rhythm_locked=any(r.set_by == "rhythm_lock" for r in recs))
     f.grades = g.parts
     f.rhythm_locked = g.rhythm_locked
     f.signal_grade = g.summary(s.grade_min_usable_subwindows)

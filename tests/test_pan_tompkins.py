@@ -127,14 +127,16 @@ def test_two_levels_move_an_eighth_per_label_and_set_the_threshold_between():
     lv.update("body", 10.0)
     lv.update("sudden_fear", 30.0)
     assert lv.threshold() is None  # one confirmed episode: not active yet
-    lv.update("stress", 38.0)
+    lv.update("stress", 50.0)  # day 5 (Team 3 14.5): stress moves neither level
+    assert lv.episode == 30.0
+    lv.update("sudden_fear", 38.0)
     assert lv.episode == 30.0 + (38.0 - 30.0) / 8
     assert lv.threshold() == 10.0 + 0.5 * (lv.episode - 10.0)
 
 
 def test_only_wearer_confirmed_labels_move_the_levels():
     lv = TwoLevels(AdaptiveConfig(min_confirmed=1))
-    for choice in ("not_sure", "sleep", "exercising"):
+    for choice in ("dont_remember", "sleep", "exercising", "stress"):
         lv.update(choice, 50.0)
     assert lv.ordinary is None and lv.episode is None
 
@@ -211,7 +213,9 @@ def test_silent_gate_candidates_come_first_in_the_evening_check():
     tr.push(1110.0, 0.0, MotionClass.STILL, False)
     tr.add_candidate(5000.0, 5300.0, 1.5)
     act = EveningCheck(replace(LabelConfig(), evening_top_n=1)).build(20.5 * 3600.0, 20.5, tr)
-    assert [s["source"] for s in act.params["surges"]] == ["silent_gate"]  # first, though its surge is smaller
+    sid = act.params["surges"][0]["surge_id"]
+    assert tr.get(sid).source == "silent_gate"  # first, though its surge is smaller
+    assert "source" not in act.params["surges"][0]  # Team 1 day 5: the wearer never sees where it came from
     for s in tr.surges:
         s.asked = False
     # a silent opening that overlaps a surge marks that surge rather than adding one
@@ -242,12 +246,16 @@ def test_pacer_tap_marks_the_onset():
 
 def test_hr_gate_report_needs_five_confirmed_episodes():
     cfg = AdaptiveConfig()
-    labs = [Label(i, 0, 0, "sudden_fear", "after_episode", gate_opened=i % 2 == 0) for i in range(4)]
+    # Team 3 14.5: counted by days with a confirmed (full-symptom) episode
+    labs = [Label(i, 0, 0, "sudden_fear", "after_episode", gate_opened=i % 2 == 0, confirmed=True, day=i)
+            for i in range(4)]
     assert not gate_report(labs, cfg)["enough"]
-    labs += [Label(9, 0, 0, "stress", "evening_check", gate_opened=False),
-             Label(10, 0, 0, "body", "evening_check", gate_opened=True)]  # body is not an episode
+    labs += [Label(9, 0, 0, "sudden_fear", "evening_check", gate_opened=False, confirmed=True, day=9),
+             Label(11, 0, 0, "sudden_fear", "evening_check", gate_opened=False, confirmed=True, day=9),  # same day
+             Label(12, 0, 0, "sudden_fear", "evening_check", gate_opened=True, confirmed=False, day=12),  # limited
+             Label(10, 0, 0, "body", "evening_check", gate_opened=True, day=10)]  # body is not an episode
     r = gate_report(labs, cfg)
-    assert r["enough"] and r["confirmed_episodes"] == 5 and r["gate_opened"] == 2
+    assert r["enough"] and r["confirmed_episode_days"] == 5 and r["gate_opened_days"] == 2
     assert "missed" in r["verdict"]
 
 
@@ -255,9 +263,12 @@ def test_labels_record_whether_the_gate_opened():
     loop = ClosedLoop()
     loop.gate_spans.append((9000.0, 9300.0))
     loop.label("sudden_fear", 9500.0)
-    assert loop.label_log.labels[-1].gate_opened is True
+    lab = loop.label_log.labels[-1]
+    assert lab.gate_opened is True
+    assert loop.hr_gate_report()["confirmed_episode_days"] == 0  # no symptom answers yet
+    loop.label_symptoms(lab.id, {"built_fast": True, "symptoms": ["heart", "breath", "shaking", "sweating"]})
     rep = loop.hr_gate_report()
-    assert rep["confirmed_episodes"] == 1 and not rep["enough"]
+    assert lab.confirmed and rep["confirmed_episode_days"] == 1 and not rep["enough"]
 
 
 def test_flagged_windows_still_reach_the_drift_check():

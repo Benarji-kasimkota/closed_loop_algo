@@ -162,11 +162,13 @@ def test_pulse_scoring_pauses_while_the_cue_motor_runs():
 
 
 # ---------------------------------------------------------------- Team 1: one label format
-def test_four_choices_and_old_keys_map_to_them():
-    assert [k for k, _ in LABEL_OPTIONS] == ["sudden_fear", "stress", "body", "not_sure"]
-    assert all("panic" not in t.lower() for _, t in LABEL_OPTIONS)
+def test_five_choices_and_old_keys_map_to_them():
+    # Team 1 day 5 (Dec 31): five choices, fixed order, "Panic or sudden fear" first
+    assert [k for k, _ in LABEL_OPTIONS] == ["sudden_fear", "stress", "body", "nothing", "dont_remember"]
+    assert LABEL_OPTIONS[0][1] == "Panic or sudden fear"
     assert canonical("dizzy_or_short_of_air") == "sudden_fear" and canonical("exercise") == "body"
-    assert canonical("stressed") == "stress" and canonical("fine") == "not_sure"
+    assert canonical("stressed") == "stress" and canonical("fine") == "nothing"
+    assert canonical("not_sure") == "dont_remember" and canonical("something_else") == "dont_remember"
     with pytest.raises(ValueError):
         canonical("happy")
 
@@ -177,14 +179,19 @@ def test_label_log_records_time_source_and_symptoms_after_fear_only():
     stress = log.add(200.0, 260.0, "stress", "evening_check")
     assert fear.as_dict()["episode_t"] == 100.0 and fear.answered_t == 160.0 and fear.source == "after_episode"
     qs = log.symptom_questions(fear)
-    assert [q.params["key"] for q in qs] == ["heart", "breath", "dizzy"]
+    assert [q.params["key"] for q in qs] == ["built_fast", "symptoms", "strength"]
     assert all(q.command == Command.PHONE_SYMPTOM_QUESTION and q.params["optional"] for q in qs)
     assert all(q.params["message_id"] in MESSAGES for q in qs)
     assert log.symptom_questions(stress) == []
-    log.add_symptoms(fear.id, {"heart": True, "breath": None})
-    assert log.get(fear.id).symptoms == {"heart": True, "breath": None}
+    log.add_symptoms(fear.id, {"built_fast": True, "symptoms": ["heart", "breath"], "strength": None})
+    got = log.get(fear.id)
+    assert got.built_fast is True and got.symptom_count == 2 and got.strength is None
     with pytest.raises(ValueError):
-        log.add_symptoms(stress.id, {"heart": True})
+        log.add_symptoms(stress.id, {"built_fast": True})
+    with pytest.raises(ValueError):
+        log.add_symptoms(fear.id, {"strength": 11})
+    with pytest.raises(ValueError):
+        log.add_symptoms(fear.id, {"symptoms": ["purple"]})
     with pytest.raises(ValueError):
         log.add(0.0, 0.0, "sleep", "after_episode")  # sleep is set automatically only
     with pytest.raises(ValueError):
@@ -198,7 +205,7 @@ def test_auto_labels_do_not_count_toward_the_ten_by_default():
     assert log.progress(10)["count"] == 0
     for i in range(9):
         log.add(i, i, "stress", "after_episode")
-    log.add(0, 0, "not_sure", "after_episode")  # not sure does not train
+    log.add(0, 0, "dont_remember", "after_episode")  # don't remember does not train
     p = log.progress(10)
     assert p["count"] == 9 and not p["done"] and p["message_id"] == "label_progress"
     log.add(0, 0, "sudden_fear", "evening_check")
@@ -210,8 +217,12 @@ def test_pipeline_label_returns_symptom_questions_and_logs_the_source():
     loop = ClosedLoop()
     rng = np.random.default_rng(2)
     loop.process_features(features(0.0, P, rng))
-    qs = loop.label("sudden_fear", 50.0)
-    assert len(qs) == 3 and loop.label_log.labels[-1].source == "after_episode"
+    acts = loop.label("sudden_fear", 50.0)
+    # Team 1 day 5: a panic tap offers the pacer at once; its symptoms wait for the evening
+    assert [a.params["message_id"] for a in acts] == ["live_tap_logged", "offer_breathing"]
+    assert loop.label_log.labels[-1].source == "after_episode" and loop.symptoms_for_evening
+    now_cfg = replace(Config(), labels=replace(Config().labels, symptoms_in_evening=False))
+    assert len(ClosedLoop(now_cfg).label("sudden_fear", 50.0)) == 3
     assert loop.label("exercise", 60.0) == [] and loop.label_log.labels[-1].choice == "body"
     assert loop.label_log.labels[-1].raw == "exercise"
     with pytest.raises(ValueError):
@@ -258,7 +269,10 @@ def test_evening_check_asks_once_a_day_for_the_top_three_without_vibrating():
     act = ev.build(now, 20.5, tr)
     assert act.command == Command.PHONE_EVENING_CHECK and act.params["vibrate"] is False
     assert sorted(tr.get(s["surge_id"]).peak_z for s in act.params["surges"]) == [3.0, 3.5, 4.0]
-    assert act.params["options"] == ["sudden_fear", "stress", "body", "not_sure"]
+    assert act.params["options"] == ["sudden_fear", "stress", "body", "nothing", "dont_remember"]
+    # Team 1 day 5: only a time and a length reach the phone
+    for m in act.params["surges"]:
+        assert set(m) == {"surge_id", "t0", "t1", "minutes", "message_id"}
     assert not ev.due(now + 600.0, 20.5 + 600.0 / 3600.0, True)  # once a day
     assert ev.build(now + DAY, 20.5, SurgeTracker(LabelConfig())) is None  # nothing to ask: no prompt
 

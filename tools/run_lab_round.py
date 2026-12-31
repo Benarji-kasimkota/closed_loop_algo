@@ -21,7 +21,8 @@ one file of paths, one dataset at a time, and can be stopped and picked up again
 
 Options: --only NAME ... runs some datasets; --quick skips T7 (signal loss);
 --no-presets skips the side-by-side gate presets (each preset replays every recording
-once more); --gate-preset NAME runs the main tests with one preset.
+once more); --gate-preset NAME runs the main tests with one preset; --no-shape skips
+Team 3's shape round (T11, R1-R6: three more replays per preset, plus one).
 
 Everything runs on your machine; nothing is uploaded. Check each dataset's licence
 before use (Team 3 11.4). A pass means ready for the pilot, not that the device detects
@@ -80,8 +81,8 @@ def load(item: dict) -> list:
     return recs
 
 
-def estimate_s(hours: float, presets: int, quick: bool, long_wear: bool) -> float:
-    replays = 1 + presets + (0 if quick or long_wear else 3)
+def estimate_s(hours: float, presets: int, quick: bool, long_wear: bool, shape: bool = False) -> float:
+    replays = 1 + presets + (0 if quick or long_wear else 3) + ((3 * max(1, presets) + 1) if shape else 0)
     return hours * SECONDS_PER_DATA_HOUR * replays
 
 
@@ -90,7 +91,7 @@ def _hms(s: float) -> str:
     return f"{h} h {m:02d} min" if h else f"{m} min"
 
 
-def check(plan: list[dict], presets: int, quick: bool) -> int:
+def check(plan: list[dict], presets: int, quick: bool, shape: bool = False) -> int:
     total, bad = 0.0, 0
     for item in plan:
         try:
@@ -101,7 +102,7 @@ def check(plan: list[dict], presets: int, quick: bool) -> int:
             continue
         hours = sum(r.duration_s for r in recs) / 3600.0
         lw = sum(1 for r in recs if runner.is_long_wear(r))
-        est = sum(estimate_s(r.duration_s / 3600.0, presets, quick, runner.is_long_wear(r)) for r in recs)
+        est = sum(estimate_s(r.duration_s / 3600.0, presets, quick, runner.is_long_wear(r), shape) for r in recs)
         total += est
         notes = sorted({n for r in recs for n in r.notes})
         print(f"- {item['name']}: {len(recs)} recordings, {hours:.1f} h of data"
@@ -123,6 +124,12 @@ def _checks(p: dict) -> str:
     for name, v in (p.get("T4_presets") or {}).items():
         parts.append(f"{name}: {v.get('offers_per_waking_week')} offers a waking week, "
                      f"missed {v.get('missed_episodes')} of {v.get('countable_episodes')}")
+    for name, v in (p.get("T11_shape") or {}).items():
+        marks = []
+        for k in ("R1", "R2", "R3", "R4", "R6"):
+            if v.get(k) is not None:
+                marks.append(f"{k} {v[k].get('pass')}")
+        parts.append(f"shape {name}: " + ", ".join(marks))
     return "; ".join(parts)
 
 
@@ -149,6 +156,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-presets", action="store_true")
     ap.add_argument("--presets-file", type=Path)
     ap.add_argument("--gate-preset")
+    ap.add_argument("--no-shape", action="store_true", help="skip Team 3's shape round (T11, R1-R6)")
     a = ap.parse_args(argv)
 
     plan = read_plan(a.plan)
@@ -157,7 +165,7 @@ def main(argv=None) -> int:
     presets = None if a.no_presets else (load_presets(a.presets_file) if a.presets_file else GATE_PRESETS)
     n_presets = len(presets or {})
     if a.check:
-        return 1 if check(plan, n_presets, a.quick) else 0
+        return 1 if check(plan, n_presets, a.quick, not a.no_shape) else 0
 
     cfg = Config()
     if a.gate_preset:
@@ -190,9 +198,9 @@ def main(argv=None) -> int:
                 raise RuntimeError("no recordings found")
             hours = sum(r.duration_s for r in recs) / 3600.0
             print(f"{name}: {len(recs)} recordings, {hours:.1f} h; about "
-                  f"{_hms(sum(estimate_s(r.duration_s / 3600.0, n_presets, a.quick, runner.is_long_wear(r)) for r in recs))}",
+                  f"{_hms(sum(estimate_s(r.duration_s / 3600.0, n_presets, a.quick, runner.is_long_wear(r), not a.no_shape) for r in recs))}",
                   flush=True)
-            res = runner.run_all(recs, cfg, limits, quick=a.quick, presets=presets)
+            res = runner.run_all(recs, cfg, limits, quick=a.quick, presets=presets, shape=not a.no_shape)
             (out / "pass_limits.json").write_text(json.dumps(res["header"], indent=2, default=str))
             (out / "results.json").write_text(json.dumps(res, indent=2, default=str))
             (out / "summary.md").write_text(summary_md(res))

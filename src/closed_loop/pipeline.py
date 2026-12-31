@@ -51,7 +51,7 @@ from collections import deque
 
 import numpy as np
 
-from .adaptive import EPISODE_CHOICES, TwoLevels, gate_report
+from .adaptive import EPISODE_CHOICES, LevelRules, TwoLevels, gate_report, match_stated_start, rise_stretches
 from .adaptive import onset as find_onset
 
 from .actions import ActionLayer
@@ -72,6 +72,9 @@ from .dsp.ppg_peaks import detect_peaks
 from .dsp.waveforms import WaveformModel
 from .personalize import Personalizer
 from .labels import EveningCheck, LabelLog, SurgeTracker, MODEL_CHOICES, canonical
+from .dsp.pulse_quality import RecentPulses
+from .messages import STARTED_OPTIONS
+from .shape_rules import EVENING, LIVE, ShapeRules
 from .recovery import CueMonitor, RecoveryLog
 from .records import Action, Command, Decision, Features, Level, MotionClass, SafetyFlag, SensorWindow, UserProfile
 
@@ -129,6 +132,13 @@ class ClosedLoop:
         self.evening = EveningCheck(self.cfg.labels)
         # Pan-Tompkins ideas (Teams 1 and 3, Dec 31)
         self.levels = TwoLevels(self.cfg.adaptive)
+        # Phase B day 5 (Dec 31): Team 2's pulse quality, Team 3's rise-slope and two-signal
+        # rules, Team 1's label rules (with Team 3 14.5's settling)
+        self.pulses = RecentPulses(self.cfg.pulse_quality)
+        self.shape = ShapeRules(self.cfg.shape)
+        self.level_rules = LevelRules(self.levels)
+        self.symptoms_for_evening: list = []  # live panic taps: symptoms are asked in the evening
+        self.shape_holds: list[dict] = []  # openings the shape rules moved to the evening list or marked unknown
         self.history: deque = deque()  # (t, hr, raw_z, features) for the look-back and searchback
         self.gate_spans: list[tuple[float, float]] = []  # when a heart-rate gate (live or silent) was open
         self._gate_since: float | None = None
@@ -140,7 +150,7 @@ class ClosedLoop:
 
     # ------------------------------------------------------------------
     def process(self, window: SensorWindow) -> Decision:
-        f = extract(window, self.cfg, self.template)
+        f = extract(window, self.cfg, self.template, self.pulses)
         self._maybe_learn_template(window, f)
         return self.process_features(f)
 
@@ -219,10 +229,14 @@ class ClosedLoop:
             was = self.silent.gate_open
             if self.silent.gate_only(now) and not was:
                 self.surges.add_candidate(now - self.silent.gate_window_s, now, z.get("hr"), f.as_dict(), f.hr)
+                if c.shape.rise_slope:
+                    self.shape.note("near_miss", now, self.silent.gate_window_s, self.actions.resting_hr)
         if c.two_check.enabled:
             self.two_check.push(f, z.get("hr"), hr_med)
             r2 = self.two_check.step(now, f, self.baseline)
             tc = None if r2 is None else r2.as_dict()
+            if tc is not None and tc["passed"] and self.shape.active:
+                tc = self._shape_check(now, f, z, tc)
 
         res = self.detector.step(f, z, hr_elev, heat)
         if res.level == Level.HIGH and self.actions.pacer.running:
@@ -274,6 +288,25 @@ class ClosedLoop:
         return Decision(now, res.level, res.score, res.reasons, acts, flags, scored=res.scored, output=output,
                         confidence=res.confidence, signal_grade=f.signal_grade, calm_context=res.calm_context, change_point_t=cp,
                         two_check=tc)
+
+    def _shape_check(self, now: float, f: Features, z: dict, tc: dict) -> dict:
+        """Team 3 sec 14 (Dec 31): after the gate and the two checks pass, the rise-slope and
+        two-signal rules decide between a live offer, the evening list and unknown. They never
+        touch the safety path."""
+        c = self.cfg
+        floor = self.two_check.min_rise_override
+        if floor is None:
+            floor = c.two_check.gate_min_rise_bpm
+        v = self.shape.check(now, self.two_check.gate_window_s, self.actions.resting_hr, float(floor))
+        tc = dict(tc, shape=v)
+        if v["action"] != LIVE:
+            tc["passed"] = False
+            self.two_check.last_pass_t = None
+            self.shape_holds.append({"t": now, "action": v["action"], "reasons": v["reasons"]})
+            if v["action"] == EVENING:
+                self.surges.add_candidate(now - self.two_check.gate_window_s, now, z.get("hr"), f.as_dict(), f.hr,
+                                          source="slope_hold")
+        return tc
 
     def _escalation_tick(self, f: Features, hr_med: float | None, level: Level, now: float) -> list[Action]:
         out: list[Action] = []
@@ -348,6 +381,7 @@ class ClosedLoop:
         a = self.cfg.adaptive
         now = f.t_end
         self.history.append((now, f.hr if f.hr_ok else None, raw_z, f.as_dict()))
+        self.shape.log.push(f)
         keep = max(a.lookback_s, a.searchback_s) + 60.0
         while self.history and self.history[0][0] < now - keep:
             self.history.popleft()
@@ -368,12 +402,25 @@ class ClosedLoop:
         hrs = [h for t, h, _, _ in self.history if t0 <= t <= now and h is not None]
         return None if rest is None or not hrs else float(max(hrs) - rest)
 
-    def _finish_label(self, lab, rise: float | None, onset_t: float | None, t0: float, t1: float) -> None:
-        """Record the onset, rise and whether the gate opened, then move the person's two levels.
-        Only the wearer's own labels move them (Team 3, Dec 31)."""
+    def _finish_label(self, lab, rise: float | None, onset_t: float | None, t0: float, t1: float, *,
+                      two_candidates: bool = False, answer_s: float | None = None, auto: bool = False) -> None:
+        """Record the onset, rise and whether the gate opened, then let LevelRules decide whether the
+        label moves a level (Team 1 day 5, Team 3 14.5)."""
+        a = self.cfg.adaptive
         lab.onset_t, lab.rise_bpm = onset_t, rise
-        lab.gate_opened = self.gate_opened_between(t0 - self.cfg.adaptive.gate_match_before_s, t1)
-        self.levels.update(lab.choice, rise)
+        lab.gate_opened = self.gate_opened_between(t0 - a.gate_match_before_s, t1)
+        lab.day = int(lab.episode_t // DAY)
+        if answer_s is not None and answer_s < a.min_answer_s:
+            lab.low_confidence = True
+        counted = any(x.confirmed or (x.level_note or "").startswith(("confirmed", "waiting for the day"))
+                      for x in self.label_log.same_episode(lab))
+        lab._two_candidates = two_candidates
+        self.level_rules.consider(lab, rise, two_candidates=two_candidates, already_counted=counted, auto=auto)
+        self._after_level_rules(lab)
+
+    def _after_level_rules(self, lab) -> None:
+        if lab.confirmed and self.cfg.shape.rise_slope:
+            self.shape.note("episode", lab.episode_t, self.two_check.gate_window_s, self.actions.resting_hr, lab.day)
 
     def hr_gate_report(self) -> dict:
         """Team 3, Dec 31: after 5-10 confirmed episodes, whether the heart-rate gate works for this person."""
@@ -392,33 +439,53 @@ class ClosedLoop:
         if s is not None and s.explained_by is not None and lc.auto_labels:
             lab = self.label_log.add(s.t0, now, s.explained_by, "auto_motion" if s.explained_by == "body" else "auto_sleep")
             s.label_id = lab.id
+            if s.explained_by == "body":
+                rest = self.actions.resting_hr
+                rise = None if s.peak_hr is None or rest is None else float(s.peak_hr - rest)
+                self._finish_label(lab, rise, s.t0, s.t0, s.t1, auto=True)
             if lc.auto_labels_train and lab.choice in MODEL_CHOICES and s.features:
                 self.labels.add(s.t0, s.features, lab.choice)
                 self.personal.update(self.labels.rows)
+        # a day's ordinary answers count once no panic label can still arrive for it
+        self.level_rules.close_days_before(int((now - self.cfg.adaptive.max_delay_h * 3600.0) // DAY))
         hour = f.hour_of_day if f.hour_of_day is not None else (now % 86400.0) / 3600.0
         if self.evening.due(now, hour, not f.asleep):
             self.evening.review(now)
-            act = self.evening.build(now, hour, self.surges)
+            pending = [x for x in self.symptoms_for_evening if x.built_fast is None and x.symptom_count is None]
+            act = self.evening.build(now, hour, self.surges, pending)
+            if act is not None:
+                self.symptoms_for_evening = []
             return [] if act is None else [act]
         return []
 
-    def evening_answer(self, surge_id: int, choice: str, now: float) -> list[Action]:
-        """The wearer's tap for one surge in the evening check. Returns any symptom questions."""
+    def evening_answer(self, surge_id: int, choice: str, now: float, answer_s: float | None = None,
+                       body_detail: str | None = None) -> list[Action]:
+        """The wearer's tap for one moment in the evening check. Returns any symptom questions.
+        answer_s: seconds the wearer spent on the screen (under min_answer_s is low-confidence)."""
         s = self.surges.get(surge_id)
-        lab = self.label_log.add(s.t0, now, choice, "evening_check")
+        lab = self.label_log.add(s.t0, now, choice, "evening_check", self.cfg.adaptive.episode_merge_s)
+        lab.body_detail = body_detail if lab.choice == "body" else None
         s.label_id = lab.id
         rest = self.actions.resting_hr
         rise = None if s.peak_hr is None or rest is None else float(s.peak_hr - rest)
-        self._finish_label(lab, rise, s.t0, s.t0, s.t1)
+        self._finish_label(lab, rise, s.t0, s.t0, s.t1, answer_s=answer_s)
         self.evening.answered(surge_id)
         if lab.choice in MODEL_CHOICES and s.features:
             self.labels.add(s.t0, s.features, lab.choice)
             self.personal.update(self.labels.rows)
         return self.label_log.symptom_questions(lab)
 
-    def label_symptoms(self, label_id: int, answers: dict) -> None:
-        """Answers to the skippable symptom questions: True (yes), False (no) or None (skipped)."""
-        self.label_log.add_symptoms(label_id, answers)
+    def label_symptoms(self, label_id: int, answers: dict) -> list[Action]:
+        """Answers to the skippable symptom questions (built_fast, symptoms, strength). The label is
+        then weighed again for the two levels. Returns the 9-1-1 line when chest pain or trouble
+        breathing was tapped."""
+        lab = self.label_log.add_symptoms(label_id, answers)
+        counted = any(x.confirmed for x in self.label_log.same_episode(lab))
+        if not lab.confirmed:
+            self.level_rules.consider(lab, lab.rise_bpm, two_candidates=getattr(lab, "_two_candidates", False),
+                                      already_counted=counted)
+            self._after_level_rules(lab)
+        return self.label_log.safety_line(lab)
 
     def label_progress(self) -> dict:
         """Progress toward the labels the personal model needs (Team 1 day 4)."""
@@ -478,34 +545,63 @@ class ClosedLoop:
         return self.escalation.call_button_pressed(now)
 
     # ---- labels (Team 1 Phase B day 2) ---------------------------------------
-    def label(self, label: str, now: float) -> list[Action]:
+    def label(self, label: str, now: float, started: str | None = None, answer_s: float | None = None) -> list[Action]:
         """One-tap label after an episode, in the one format (Team 1 day 4). Older keys are
-        accepted and stored as their new choice. Returns the symptom questions, if any."""
+        accepted and stored as their new choice.
+
+        Team 1 day 5 (Dec 31): the live tap asks "When did it start?" first (started: just_now,
+        5_min, 15_min or 30_min_or_more). The wearer's start time is matched against the rises of
+        the last 30 minutes; when two rises fit, the label is kept as a record and moves neither
+        level. A panic tap offers the breathing pacer at once and leaves the symptom questions to
+        the evening (labels.symptoms_in_evening); otherwise they are returned now."""
         choice = canonical(label)  # raises on an unknown label
         if choice == "sleep":
             raise ValueError("'sleep' is only set automatically")
+        starts = dict(STARTED_OPTIONS)
+        if started is not None and started not in starts:
+            raise ValueError(f"unknown start time: {started}")
         a = self.cfg.adaptive
         on = find_onset(self.history, now, a)
         t0 = self._episode_start_t if self._episode_start_t is not None else (on if on is not None else now)
         feats = self._label_features()
         near = None
+        two = False
+        stated = None if started is None else now - starts[started]
         offered = any(now - t < a.searchback_s for t in self.actions.offers)
         if choice == "sudden_fear" and not offered:
             # Team 1, Dec 31 (Pan-Tompkins' searchback): a reported episode with no offer keeps
-            # the biggest near-miss of the last 30 minutes as its example
-            cand = [r for r in self.history if now - a.searchback_s <= r[0] <= now and r[2] is not None]
-            if cand:
-                near = max(cand, key=lambda r: r[2])
+            # the near-miss of the last 30 minutes as its example: the one that fits the wearer's
+            # own start time when they gave one, else the biggest
+            spans = rise_stretches(self.history, now, a.searchback_s, a.lookback_z, a.lookback_gap_s)
+            if stated is not None and spans:
+                fit = match_stated_start(spans, stated, started == "30_min_or_more", a.match_tolerance_s)
+                two = len(fit) > 1
+                if len(fit) == 1:
+                    near = fit[0]["row"]
+            if near is None and not two:
+                cand = [r for r in self.history if now - a.searchback_s <= r[0] <= now and r[2] is not None]
+                if cand:
+                    near = max(cand, key=lambda r: r[2])
+            if near is not None:
                 feats = near[3]
                 if self._episode_start_t is None:
                     t0 = near[0] if on is None else min(on, near[0])
-        lab = self.label_log.add(t0, now, label, "after_episode")
+        lab = self.label_log.add(t0, now, label, "after_episode", a.episode_merge_s)
         lab.searchback = near is not None
-        self._finish_label(lab, self._rise_since(on if on is not None else t0, now), on, on if on is not None else t0, now)
+        lab.stated_start_t = stated
+        self._finish_label(lab, self._rise_since(on if on is not None else t0, now), on, on if on is not None else t0, now,
+                           two_candidates=two, answer_s=answer_s)
         self.labels.add(now, feats, choice)
         self.personal.update(self.labels.rows)
         if label == "exercise":
             self.detector.on_answer("exercising", now)
+        if choice == "sudden_fear" and self.cfg.labels.symptoms_in_evening:
+            self.symptoms_for_evening.append(lab)
+            out = [Action(Command.PHONE_MESSAGE, {"message_id": "live_tap_logged", "label_id": lab.id})]
+            if not self.actions.pacer.running:
+                out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing",
+                                                                   "reason": "panic_tap"}))
+            return out
         return self.label_log.symptom_questions(lab)
 
     def _label_features(self) -> dict:

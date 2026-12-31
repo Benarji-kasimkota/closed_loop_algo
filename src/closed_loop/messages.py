@@ -61,13 +61,20 @@ MESSAGES: dict[str, str] = {
     # Phase B day 3 (Team 1): recovery taps at the cue's end and 10 minutes later.
     "recovery_tap": "How do you feel compared with before?",
     "recovery_tap_later": "Ten minutes on: how do you feel compared with before?",
-    # Phase B day 4 (Team 1): one evening prompt, a tap for each of the day's top surges.
-    "evening_check": "A quick look back at today: your heart rate went up at these times. What was each one?",
-    "evening_check_surge": "Around {time}",
-    # Team 1 day 4: three skippable questions, only after a sudden-fear tap. Placeholder wording for Team 1.
-    "symptom_heart": "Did your heart race or pound? (You can skip this.)",
-    "symptom_breath": "Was it hard to breathe, or did you feel like choking? (You can skip this.)",
-    "symptom_dizzy": "Did you feel dizzy, shaky or not quite real? (You can skip this.)",
+    # Phase B day 5 (Team 1, Dec 31): the evening check shows only a time and a length, never a
+    # heart rate, a score or the watch's guess (Ehlers 1988; Siepe & Fried 2025).
+    "evening_check": "Quick look back at today. About 20 seconds.",
+    "evening_check_surge": "Around {time}, for about {minutes} minutes. What was going on?",
+    "evening_check_done": "Thanks. That's all for today.",
+    # Team 1 day 5: after "Panic or sudden fear", three short questions, asked in the evening.
+    "symptom_built_fast": "Did it build up to its worst within about 10 minutes?",
+    "symptom_list": "What did you feel? Tap any.",
+    "symptom_strength": "At its worst, how strong? 0 to 10",
+    "symptom_safety_line": "If this happens again with chest pain, fainting or trouble breathing, call 9-1-1.",
+    "body_detail": "What was it? (You can skip this.)",
+    # Team 1 day 5: the one-tap live label (a long-press on the watch)
+    "live_tap_logged": "Logged. When did it start?",
+    "live_tap_what": "What is it?",
     # Team 1 day 4: progress toward the 10 labels a personal model needs.
     "label_progress": "{count} of {needed} answers so far. With {needed}, the watch can start learning your own patterns.",
     "label_progress_done": "Thanks: you've given enough answers for the watch to start learning your own patterns.",
@@ -76,31 +83,51 @@ MESSAGES: dict[str, str] = {
 # Recovery tap answers (Team 1 day 3); keys are internal.
 RECOVERY_OPTIONS = ("calmer", "about_the_same", "worse")
 
-# Shown on every label tap (Team 1 day 4: one format everywhere, four choices).
-# Keys are internal labels; the wearer sees the text. Team 1 named the first choice
-# "panic or fear"; the wording here keeps the earlier rule that the watch never says panic.
+# Shown on every label tap and in the evening check (Team 1 day 5, Dec 31: exact wording, fixed
+# order). Keys are internal labels; the wearer sees the text. Day 4 kept "panic" off the
+# choices; Team 1's day 5 wording names it as the wearer's own choice. The watch still never
+# says what it thinks a moment was.
 LABEL_OPTIONS = (
-    ("sudden_fear", "A sudden wave of fear"),
-    ("stress", "Stress"),
-    ("body", "Something physical, like exercise, coffee or feeling ill"),
-    ("not_sure", "Not sure"),
+    ("sudden_fear", "Panic or sudden fear"),
+    ("stress", "Stress or worry"),
+    ("body", "Something physical"),
+    ("nothing", "Nothing I noticed"),
+    ("dont_remember", "Don't remember"),
 )
+BODY_HINT = "exercise, stairs, coffee, illness, heat"  # small text under "Something physical"
+BODY_DETAILS = ("exercise", "coffee", "ill", "hot", "other")
 
-# Older label keys (v0.2 and the check-in) and the choice each one becomes.
+# The live tap (Team 1 day 5): when did it start, then what is it ("later" goes to the evening check).
+STARTED_OPTIONS = (("just_now", 0.0), ("5_min", 300.0), ("15_min", 900.0), ("30_min_or_more", 1800.0))
+LIVE_TAP_OPTIONS = (("sudden_fear", "Panic or fear"), ("stress", "Stress"), ("body", "Body"), ("later", "Later"))
+
+# Older label keys (v0.2, the check-in and day 4) and the choice each one becomes.
+# Day 4's "not sure" splits into "nothing I noticed" and "don't remember"; old answers
+# become "don't remember", which moves nothing.
 LEGACY_LABELS = {
     "dizzy_or_short_of_air": "sudden_fear",
     "exercise": "body",
     "exercising": "body",
-    "something_else": "not_sure",
+    "something_else": "dont_remember",
     "stressed": "stress",
-    "fine": "not_sure",
+    "fine": "nothing",
+    "not_sure": "dont_remember",
 }
 
-# Asked one at a time after a sudden-fear tap; every one can be skipped.
+# The 13 DSM-5 panic symptoms in plain words, in a fixed order (Team 1 day 5).
+PANIC_SYMPTOMS = (
+    ("heart", "Pounding heart"), ("breath", "Short of breath"), ("chest", "Chest tight or pain"),
+    ("dizzy", "Dizzy"), ("shaking", "Shaking"), ("sweating", "Sweating"), ("hot_cold", "Hot or cold"),
+    ("tingling", "Tingling or numb"), ("unreal", "Feeling unreal"), ("control", "Fear of losing control"),
+    ("dying", "Fear of dying"), ("choking", "Choking"), ("nausea", "Nausea"),
+)
+SAFETY_LINE_SYMPTOMS = ("chest", "breath", "choking")
+
+# Asked after a "Panic or sudden fear" answer (Team 1 day 5); every one can be skipped.
 SYMPTOM_QUESTIONS = (
-    ("heart", "symptom_heart"),
-    ("breath", "symptom_breath"),
-    ("dizzy", "symptom_dizzy"),
+    ("built_fast", "symptom_built_fast"),
+    ("symptoms", "symptom_list"),
+    ("strength", "symptom_strength"),
 )
 
 # Contact messages go to another person; the wearer's own rules still apply to them.

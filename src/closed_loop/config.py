@@ -311,6 +311,7 @@ class LabelConfig:
     answer_rate_min_prompts: int = 3
     symptom_questions: bool = True
     shadow_gate_preset: str = ""  # Team 3, Dec 31: a stricter live preset can run a looser one silently
+    symptoms_in_evening: bool = True  # Team 1 day 5: after a live panic tap, offer the pacer, ask symptoms later
 
 
 @dataclass(frozen=True)
@@ -331,6 +332,78 @@ class AdaptiveConfig:
     report_after: int = 5
     works_share: float = 0.5
     gate_match_before_s: float = 600.0
+    # Team 1 day 5 and Team 3 14.5 (Dec 31): which labels move the levels, and how much
+    weight_live: float = 0.125  # a live tap
+    weight_evening: float = 0.0625  # an evening answer
+    max_delay_h: float = 36.0
+    panic_min_symptoms: int = 4  # with a "yes" to building up within about 10 minutes
+    one_move_per_day: bool = True
+    ordinary_from_auto: bool = False  # Team 1 counts passive context; Team 3 Dec 31 said wearer labels only
+    episode_merge_s: float = 1800.0
+    match_tolerance_s: float = 300.0
+    min_answer_s: float = 1.0  # faster answers are low-confidence and move nothing
+
+
+@dataclass(frozen=True)
+class PulseQualityConfig:
+    """Team 2's motion-aware pulse quality check (sensing doc section 16, Dec 31; starting values).
+
+    The SNR check failed because walking and arm swing are as rhythmic as a pulse. Each
+    10 s part gets one quality record from three steps: how much each beat looks like the
+    person's own recent pulses (two-pass template), whether the beat-interval heart rate and
+    the spectral heart rate agree, and the accelerometer as context only (motion level and
+    rhythm lock; it never judges quality alone). See dsp/pulse_quality.py.
+    """
+
+    enabled: bool = True  # write the records (cheap); use_for_grade decides whether they set the grade
+    use_for_grade: bool = False  # off until tuned on PPG-DaLiA (Team 2 test plan)
+    poor_below: float = 0.80
+    good_at: float = 0.92
+    template_beats: int = 120
+    template_pass2_min_corr: float = 0.80
+    template_points: int = 32
+    template_pre_frac: float = 0.3
+    template_post_frac: float = 0.6
+    min_beats_per_part: int = 4
+    agree_bpm: float = 8.0
+    agree_frac: float = 0.10
+    minute_min_pass: int = 5  # of the minute's six 10 s parts (Team 3 14.3)
+
+
+@dataclass(frozen=True)
+class ShapeConfig:
+    """Team 3's rise-slope and two-signal rules (Team 3 doc sections 14, 14.2, 14.3; starting values).
+
+    They run only after the gate opens and the two checks pass, and only ever hold back a
+    gentle offer (Level 1); they never touch the safety path. Off by default until the
+    public-data round (R1-R6) has been run. See shape_rules.py.
+    """
+
+    rise_slope: bool = False
+    pre_len_s: float = 600.0
+    pre_gap_s: float = 900.0
+    pre_min_good_minutes: int = 6
+    low_frac: float = 0.2
+    high_frac: float = 0.7
+    fast_rise_s: float = 600.0  # Team 3 also asks for 300 and 900 on replay
+    late_jump_s: float = 180.0
+    late_jump_frac: float = 0.5
+    slow_extra_bpm: float = 5.0
+    drift_s: float = 7200.0
+    drift_max_above_rest_bpm: float = 6.0
+    personal_after_days: int = 3
+    personal_factor: float = 1.5
+    personal_cap_s: float = 2400.0
+    no_pre_level: str = "evening"  # "evening" (list it, no live offer) or "allow"
+    two_signal: bool = False  # Part A
+    min_agree_share: float = 0.8
+    eda_mode: str = "off"  # Part B: "off", "veto" or "require"
+    eda_min_good_share: float = 0.8
+    eda_flat_tonic_us: float = 0.02
+    eda_flat_scr_per_min: float = 0.5
+    eda_rise_tonic_us: float = 0.05
+    eda_rise_scr_per_min: float = 1.0
+    keep_s: float = 10800.0
 
 
 @dataclass(frozen=True)
@@ -368,6 +441,8 @@ class Config:
     personalize: PersonalizeConfig = field(default_factory=PersonalizeConfig)
     labels: LabelConfig = field(default_factory=LabelConfig)
     adaptive: AdaptiveConfig = field(default_factory=AdaptiveConfig)
+    pulse_quality: PulseQualityConfig = field(default_factory=PulseQualityConfig)
+    shape: ShapeConfig = field(default_factory=ShapeConfig)
 
 
 T3 = "Team 3 review, section 6"
@@ -605,6 +680,54 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "two_check.reading_spacing_s": ("developer", "Developer guess for 'spaced' mode: one reading every 2 minutes"),
     "two_check.apply_to_level2": ("needs-review", "Developer choice: Level 2 (fast surge, pacer at once) is not held back by the two checks in this draft; Team 3 and Team 1 to decide"),
     "action.level1_silent": ("needs-review", "Team 1: alerts can raise anxiety (Ehlers 1988); should Level 1 default to silent logging?"),
+    'pulse_quality.enabled': ('developer', 'Developer choice: write a quality record for every 10 s part'),
+    'pulse_quality.use_for_grade': ('needs-review', 'Team 2 sensing doc section 16 (Dec 31, starting value): the records set the grade only after tuning on PPG-DaLiA leave-one-person-out; off in this draft'),
+    'pulse_quality.poor_below': ('team-default', 'Team 2 sensing doc section 16 (Dec 31, starting value): a part is poor when its median beat likeness is below 0.80'),
+    'pulse_quality.good_at': ('published', 'Moscato et al. 2022 via Team 2: one template-correlation cut-off of 0.922 gave 92.5% accuracy on 24 h Empatica E4 data'),
+    'pulse_quality.template_beats': ('developer', "Developer guess: about two minutes of the person's recent good pulses"),
+    'pulse_quality.template_pass2_min_corr': ('developer', 'Developer guess: second template pass keeps beats that match the first pass at 0.80 or more'),
+    'pulse_quality.template_points': ('developer', 'Developer choice: each beat is resampled to 32 points before comparing'),
+    'pulse_quality.template_pre_frac': ('developer', 'Developer choice: beat snippet starts 30% of the beat interval before the peak'),
+    'pulse_quality.template_post_frac': ('developer', 'Developer choice: beat snippet ends 60% of the beat interval after the peak'),
+    'pulse_quality.min_beats_per_part': ('developer', 'Developer guess: fewer than 4 beats in 10 s is poor (under 24 bpm or lost signal)'),
+    'pulse_quality.agree_bpm': ('team-default', 'Team 2 sensing doc section 16 (Dec 31, starting value) and Team 3 Part A: the two heart-rate estimates agree within 8 bpm or 10%'),
+    'pulse_quality.agree_frac': ('team-default', 'Team 2 sensing doc section 16 (Dec 31, starting value) and Team 3 Part A: or within 10%'),
+    'pulse_quality.minute_min_pass': ('team-default', 'Team 3 doc section 14.3 (Dec 31): a minute agrees when 5 of its 6 ten-second parts pass; fewer is unknown. Replay also runs 4 of 6'),
+    'shape.rise_slope': ('needs-review', 'Team 3 doc section 14.2 (Dec 31, starting value): off until the public-data round (R1-R6) has run'),
+    'shape.pre_len_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): a 10-min pre-level'),
+    'shape.pre_gap_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): taken 15 min before the held window'),
+    'shape.pre_min_good_minutes': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): the pre-level needs 6 good minutes'),
+    'shape.low_frac': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): rise time is from 20% of the rise'),
+    'shape.high_frac': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): to 70% of the rise'),
+    'shape.fast_rise_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): a fast rise takes 10 min or less (also test 5 and 15)'),
+    'shape.late_jump_s': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): a late jump is the last 3 minutes'),
+    'shape.late_jump_frac': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): rising by half the total rise or more counts as fast'),
+    'shape.slow_extra_bpm': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): a slow rise gets a live offer only if it clears the gate by 5 bpm more for the whole window'),
+    'shape.drift_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): the drift guard looks at the 2 h before'),
+    'shape.drift_max_above_rest_bpm': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): more than 6 bpm above resting over those 2 h goes to the evening list'),
+    'shape.personal_after_days': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): after 3 days with a confirmed episode'),
+    'shape.personal_factor': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): the fast limit becomes 1.5 times the slowest confirmed rise'),
+    'shape.personal_cap_s': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): capped at 40 min'),
+    'shape.no_pre_level': ('developer', 'Developer choice: with too few good minutes for a pre-level the slope cannot be judged, so the moment goes to the evening list (Team 3 section 14 said fail)'),
+    'shape.two_signal': ('needs-review', 'Team 3 doc section 14 (Dec 31, starting value): Part A off until the public-data round has run'),
+    'shape.min_agree_share': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): at least 80% of held minutes agree, else the window is unknown (8 of 10 weekly, 4 of 5 daily)'),
+    'shape.eda_mode': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): Part B is a setting off / veto / require; missing EDA never blocks'),
+    'shape.eda_min_good_share': ('developer', 'Developer placeholder (Dec 31); Team 3 to set: EDA counts as good when 80% of held minutes have a reading'),
+    'shape.eda_flat_tonic_us': ('developer', "Developer placeholder (Dec 31); Team 3 to set: 'clearly flat' tonic level changes by under 0.02 uS over the held window"),
+    'shape.eda_flat_scr_per_min': ('developer', 'Developer placeholder (Dec 31); Team 3 to set: and fewer than 0.5 skin conductance responses a minute'),
+    'shape.eda_rise_tonic_us': ('developer', "Developer placeholder (Dec 31); Team 3 to set: 'rising' tonic level climbs 0.05 uS or more"),
+    'shape.eda_rise_scr_per_min': ('developer', 'Developer placeholder (Dec 31); Team 3 to set: or 1 or more responses a minute'),
+    'shape.keep_s': ('developer', 'Developer choice: keep 3 h of one-minute readings (2 h drift guard plus pre-level and held window)'),
+    'adaptive.weight_live': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: a live tap moves a level by 1/8"),
+    'adaptive.weight_evening': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an evening answer moves it by 1/16"),
+    'adaptive.max_delay_h': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): ignore answers older than about 36 hours for level updates'),
+    'adaptive.panic_min_symptoms': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an episode with fewer than 4 symptoms, or no fast build-up, moves neither level"),
+    'adaptive.one_move_per_day': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): each level moves at most once a day (bad-day drift)'),
+    'adaptive.ordinary_from_auto': ('needs-review', "Team 1 day 5 counts passive context (rises with steps) for the ordinary level; Team 3 on Dec 31 said only the wearer's own labels move the levels. Off until they agree"),
+    'adaptive.episode_merge_s': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): a live tap and an evening moment within 30 min are one episode'),
+    'adaptive.match_tolerance_s': ('developer', "Developer guess: the wearer's stated start matches a rise if it falls within 5 min of it"),
+    'adaptive.min_answer_s': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): answers under about 1 second a screen are low-confidence (common ESM check; Team 1 found no source for the cut-off)'),
+    'labels.symptoms_in_evening': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): after a live panic tap offer the pacer at once and ask the symptom questions in the evening (Ehlers 1988)'),
 }
 
 
