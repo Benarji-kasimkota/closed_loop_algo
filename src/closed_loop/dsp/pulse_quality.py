@@ -22,7 +22,23 @@ the grade. A minute agrees when at least ``minute_min_pass`` (5) of its six part
 fewer is unknown, not disagreement (Team 3 section 14.3).
 
 The template only learns from parts that were still, agreed and looked like a pulse, so a
-run of arm swing cannot teach it the arm's shape. Every number is in
+run of arm swing cannot teach it the arm's shape.
+
+Team 2's PR 8 check (sensing doc section 17.1, Jan 1) added these rules:
+
+* **Cold start.** Until a template has been learned from ``cold_start_min_beats`` beats of
+  still parts, no part can be good (fair at most): a window graded against its own template
+  made running look like clean pulses. ``RecentPulses.learned`` says when it is ready, and the
+  pipeline holds gentle offers until then (Team 3 15.6).
+* **Rhythm lock on both rates.** The beat rate and the spectral rate are each tested against
+  the arm's rhythm, twice it and half it. The share rule is a setting (``rhythm_lock_share_rule``)
+  to tune on PPG-DaLiA.
+* **Motion cap.** A part that is not still is fair at most.
+* **Good needs close agreement.** Good needs the two estimates within ``good_agree_bpm`` (5 bpm);
+  the wider 8 bpm or 10% rule still decides pass or poor.
+* **Contact check.** A part with clipped samples, or far below the person's usual pulse size,
+  is poor (set_by "contact").
+* The record carries the accelerometer's strongest frequency (``acc_peak_hz``). Every number is in
 ``config.PulseQualityConfig``; Team 2's test plan (chest ECG as truth, PPG-DaLiA
 leave-one-person-out, then WESAD with thresholds frozen) has not been run.
 """
@@ -60,6 +76,8 @@ class QualityRecord:
     likeness: float | None
     beat_hr: float | None
     spectral_hr: float | None
+    acc_peak_hz: float | None = None  # the accelerometer's strongest rhythm (Team 2 17.1 item 8)
+    cold_start: bool = False  # graded before a template was learned from still parts
 
     @property
     def passed(self) -> bool:
@@ -68,7 +86,7 @@ class QualityRecord:
     def as_dict(self) -> dict:
         return {"t0": self.t0, "t1": self.t1, "grade": self.grade, "agree": self.agree, "motion": self.motion,
                 "set_by": self.set_by, "likeness": self.likeness, "beat_hr": self.beat_hr,
-                "spectral_hr": self.spectral_hr}
+                "spectral_hr": self.spectral_hr, "acc_peak_hz": self.acc_peak_hz, "cold_start": self.cold_start}
 
 
 def snippets(x: np.ndarray, peaks: np.ndarray, fs: float, cfg: PulseQualityConfig) -> tuple[np.ndarray, np.ndarray]:
@@ -117,6 +135,13 @@ class RecentPulses:
         self.cfg = cfg
         self.rows: deque = deque(maxlen=cfg.template_beats)
         self._template: np.ndarray | None = None
+        self.n_learned = 0  # beats learned from still, passing parts
+        self.amplitudes: deque = deque(maxlen=60)  # recent good parts' pulse size (contact check)
+
+    @property
+    def learned(self) -> bool:
+        """Team 2 17.1 item 1: a template learned from enough still beats."""
+        return self._template is not None and self.n_learned >= self.cfg.cold_start_min_beats
 
     @property
     def template(self) -> np.ndarray | None:
@@ -125,6 +150,7 @@ class RecentPulses:
     def learn(self, rows: np.ndarray) -> None:
         for r in rows:
             self.rows.append(r)
+        self.n_learned += len(rows)
         self._template = two_pass_template(np.asarray(self.rows), self.cfg)
 
 
@@ -136,14 +162,55 @@ def _beat_hr(peak_times_s: np.ndarray) -> float | None:
     return None if len(gaps) < 2 else float(60.0 / np.median(gaps))
 
 
+def _locked(rate: float | None, arm: float, tol: float) -> bool:
+    return rate is not None and min(abs(rate - arm), abs(rate - 2 * arm), abs(rate - 0.5 * arm)) <= tol
+
+
+def _arm_rhythm(pa: np.ndarray, sig: SignalConfig, cfg: PulseQualityConfig) -> tuple[float | None, float]:
+    """(strongest arm rhythm in Hz, its share), by the chosen share rule."""
+    if cfg.rhythm_lock_share_rule == "peak_over_all":  # PR 8: power near the peak over all power from 0.3 Hz
+        return motion_mod.dominant_rhythm_hz(pa, sig.acc_fs, sig.rhythm_lock_band_hz)
+    if cfg.rhythm_lock_share_rule == "peak_over_band":  # Team 2 spec: near the peak over the band's power
+        f, _ = motion_mod.dominant_rhythm_hz(pa, sig.acc_fs, sig.rhythm_lock_band_hz)
+        if f is None:
+            return None, 0.0
+        freqs, spec = motion_mod._power(pa, sig.acc_fs)
+        band = (freqs >= sig.rhythm_lock_band_hz[0]) & (freqs <= sig.rhythm_lock_band_hz[1])
+        near = (freqs >= f - 0.15) & (freqs <= f + 0.15)
+        tot = float(np.sum(spec[band]))
+        return f, (float(np.sum(spec[near & band])) / tot if tot > 0 else 0.0)
+    raise ValueError(f"unknown pulse_quality.rhythm_lock_share_rule: {cfg.rhythm_lock_share_rule}")
+
+
+def _contact_bad(raw_seg: np.ndarray | None, seg: np.ndarray, recent: RecentPulses | None,
+                 cfg: PulseQualityConfig) -> bool:
+    """Team 2 17.1 item 7: clipping (samples stuck at the part's extremes) or a pulse far
+    smaller than the person's usual size."""
+    if raw_seg is not None and len(raw_seg) > 10:
+        r = np.asarray(raw_seg, float)
+        lo, hi = float(np.min(r)), float(np.max(r))
+        if hi > lo:
+            at_edge = np.mean((r >= hi - 1e-9) | (r <= lo + 1e-9))
+            if at_edge >= cfg.clip_frac:
+                return True
+    if recent is not None and len(recent.amplitudes) >= 6 and len(seg):
+        usual = float(np.median(recent.amplitudes))
+        if usual > 0 and float(np.std(seg)) < cfg.low_amplitude_frac * usual:
+            return True
+    return False
+
+
 def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: SignalConfig,
-                cfg: PulseQualityConfig, recent: RecentPulses | None = None) -> list[QualityRecord]:
-    """One quality record for every 10 s part of the window. x is the band-passed PPG."""
+                cfg: PulseQualityConfig, recent: RecentPulses | None = None,
+                raw: np.ndarray | None = None) -> list[QualityRecord]:
+    """One quality record for every 10 s part of the window. x is the band-passed PPG, raw the
+    unfiltered PPG (for the clipping check)."""
     fs = sig.ppg_fs
     part = sig.grade_window_s
     n_parts = max(1, int(round(len(x) / fs / part)))
     rows, kept = snippets(x, peaks, fs, cfg)
     tmpl = recent.template if recent is not None else None
+    cold = recent is None or not recent.learned
     own = tmpl is None
     if own:
         tmpl = two_pass_template(rows, cfg)  # no history yet: the window's own two-pass template
@@ -163,18 +230,26 @@ def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: S
         agree = rates_agree(bhr, shr, cfg)
         mot = MotionClass.STILL.value
         locked = False
+        f_acc = None
         if acc is not None and len(acc):
             aa, ab = int(lo * sig.acc_fs), min(len(acc), int(hi * sig.acc_fs))
             pa = acc[aa:ab]
             if len(pa) >= int(2 * sig.acc_fs):
                 mot = motion_mod.classify(pa, sig)[0].value
-                if mot != MotionClass.STILL.value and bhr is not None:
-                    f_arm, share = motion_mod.dominant_rhythm_hz(pa, sig.acc_fs, sig.rhythm_lock_band_hz)
-                    if f_arm is not None and share >= sig.rhythm_lock_min_share:
+                f_arm, share = _arm_rhythm(pa, sig, cfg)
+                f_acc = f_arm
+                if mot != MotionClass.STILL.value and f_arm is not None:
+                    min_share = sig.rhythm_lock_min_share if cfg.rhythm_lock_share_rule == "peak_over_all" \
+                        else cfg.rhythm_lock_band_share
+                    if share >= min_share:
                         arm = 60.0 * f_arm
-                        locked = min(abs(bhr - arm), abs(bhr - 2 * arm)) <= sig.rhythm_lock_tol_bpm
+                        rates = (bhr, shr) if cfg.rhythm_lock_both_rates else (bhr,)
+                        locked = any(_locked(r, arm, sig.rhythm_lock_tol_bpm) for r in rates)
+        raw_seg = None if raw is None else raw[a:b]
         if int(np.sum(in_part)) < cfg.min_beats_per_part:
             grade, why = POOR, "too_few_beats"
+        elif cfg.contact_check and _contact_bad(raw_seg, seg, recent, cfg):
+            grade, why = POOR, "contact"
         elif locked:
             grade, why = POOR, "rhythm_lock"
         elif agree is not True:
@@ -183,9 +258,17 @@ def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: S
             grade, why = POOR, "likeness"
         else:
             grade, why = (GOOD if lk >= cfg.good_at else FAIR), "likeness"
-        out.append(QualityRecord(lo, hi, grade, agree, mot, why, lk, bhr, shr))
+            if grade == GOOD and abs(bhr - shr) > cfg.good_agree_bpm:
+                grade, why = FAIR, "agreement_good"  # 17.1 item 6: good needs 5 bpm
+            if grade == GOOD and cfg.motion_cap and mot != MotionClass.STILL.value:
+                grade, why = FAIR, "motion_cap"  # 17.1 item 3: moving means fair at most
+            if grade == GOOD and cfg.cold_start_cap and cold:
+                grade, why = FAIR, "cold_start"  # 17.1 item 1: no good before a learned template
+        out.append(QualityRecord(lo, hi, grade, agree, mot, why, lk, bhr, shr, f_acc, cold))
         if recent is not None and grade != POOR and mot == MotionClass.STILL.value and np.any(k_in):
             learn.append(rows[k_in])
+            if len(seg):
+                recent.amplitudes.append(float(np.std(seg)))
     if recent is not None and learn:
         recent.learn(np.vstack(learn))
     return out

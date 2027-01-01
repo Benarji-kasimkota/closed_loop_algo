@@ -20,7 +20,7 @@ from closed_loop.labels import Label, LabelLog
 from closed_loop.messages import MESSAGES
 from closed_loop.pipeline import ClosedLoop
 from closed_loop.records import Command, MotionClass
-from closed_loop.shape_rules import (EVENING, FAST, LIVE, NO_RISE, NOT_JUDGED, SLOW, UNKNOWN, Minute, ShapeRules,
+from closed_loop.shape_rules import (EVENING, FAST, LIVE, NO_RISE, NOT_JUDGED, PLATEAU, SLOW, UNKNOWN, Minute, ShapeRules,
                                      inject_rise, part_a, part_b, rise_slope)
 from synthetic import raw_window
 
@@ -116,7 +116,7 @@ def test_drift_window_ends_where_the_pre_level_starts():
     # holds the ramp) trips the guard; the new one has too few minutes to vote
     hrs = flat_then(30, 40.0, pre=60)
     assert slope(hrs).onset == SLOW
-    old = slope(hrs, drift_ends_at_pre_level=False, drift_min_good_minutes=6)
+    old = slope(hrs, drift_ends_at_pre_level=False, drift_min_good_minutes=6, drift_stat="mean")
     assert old.onset == NOT_JUDGED and "drift" in old.reason
 
 
@@ -146,9 +146,13 @@ def test_pre_level_gap_must_cover_the_per_person_cap():
     ShapeRules(ShapeConfig(pre_gap_s=900))  # rule off: not checked
 
 
-def test_no_rise_leaves_the_normal_rules():
+def test_no_rise_takes_the_slow_rise_path_as_a_plateau():
+    # Team 3 15.2 (Jan 1): PR 8 gave a rise of 0 a live offer; a rise under 5 bpm is now a
+    # plateau and takes the slow-rise path: live only with the extra margin
     v = slope([65.0] * 80)
-    assert v.onset == NO_RISE and v.action == LIVE
+    assert v.onset == PLATEAU and v.action == EVENING and "plateau" in v.reason
+    high = slope([90.0] * 80)  # stepped up long ago and stayed: 25 over rest clears 12 + 5
+    assert high.onset == PLATEAU and high.action == LIVE
 
 
 def test_team_3_pre_gap_reads_long_ramps_as_fast():
@@ -181,9 +185,11 @@ def test_part_a_needs_80_percent_of_held_minutes_to_agree():
 def test_part_b_missing_skin_conductance_never_blocks():
     c = ShapeConfig(eda_mode="veto")
     assert part_b(rows_from([70.0] * 10), 0.0, 600.0, c) == (False, "EDA missing or poor: never blocks")
-    flat = [Minute(60.0 * (i + 1), 70.0, True, 2.0, 0.1) for i in range(10)]
-    assert part_b(flat, 0.0, 600.0, c)[0]  # flat skin conductance vetoes
-    assert not part_b(flat, 0.0, 600.0, ShapeConfig(eda_mode="off"))[0]
+    # Team 3 M4: H is compared with the pre-level stretch P; the level not above P and no
+    # responses vetoes (small wobble so the stuck-sensor check does not mark it poor)
+    flat = [Minute(60.0 * (i + 1), 70.0, True, 2.0 + 0.001 * (i % 2), 0.0) for i in range(60)]
+    assert part_b(flat, 3000.0, 3600.0, c)[0]
+    assert not part_b(flat, 3000.0, 3600.0, ShapeConfig(eda_mode="off"))[0]
 
 
 def test_unknown_beats_evening_beats_live():

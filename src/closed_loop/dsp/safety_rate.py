@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.signal import welch
 
-SPECTRAL_BAND_HZ = (0.7, 4.0)  # 42 to 240 bpm
+SPECTRAL_BAND_HZ = (0.5, 4.0)  # 30 to 240 bpm (Team 2 17.1 item 9, Jan 1: 0.7 Hz missed rates under 42 bpm)
 
 
 def count_rate(peaks: np.ndarray, fs: float) -> float | None:

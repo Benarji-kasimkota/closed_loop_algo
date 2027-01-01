@@ -257,10 +257,16 @@ class ClosedLoop:
         if not quiet and self._personal_hold:
             # Level 1 only: the personal model never touches Level 2 or a safety message.
             quiet, quiet_reason = True, "personal model: rises like this were usually not arousal for this person"
+        cold = c.pulse_quality.enabled and c.pulse_quality.hold_offers_until_learned and f.template_learned is False
+        if not quiet and cold:
+            # Team 3 15.6 and Team 2 17.1 (Jan 1): no gentle offer until the pulse template has
+            # been learned from still minutes. Level 1 only; the safety path is never held.
+            quiet, quiet_reason = True, "cold start: no pulse template learned from still minutes yet"
         acts = self.actions.plan(res.level, res.previous, now, f.breathing_rate, flags,
                                  quiet_level1=quiet, quiet_reason=quiet_reason)
         if (c.two_check.enabled and tc is not None and tc["passed"] and res.level == Level.RISING
-                and res.previous == Level.RISING and self.baseline.offers_allowed(now) and not self._personal_hold):
+                and res.previous == Level.RISING and self.baseline.offers_allowed(now) and not self._personal_hold
+                and not cold):
             acts += self.actions.gentle_offer(now)  # the checks agreed after the rise began
         if tc is not None:
             res.reasons.append(f"two checks: {tc['reason']} (alpha {tc['alpha']:.3f})")

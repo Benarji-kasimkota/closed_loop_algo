@@ -91,6 +91,7 @@ class Features:
     quality_records: list | None = None  # one dict per 10 s part: grade, agree, motion, set_by, ...
     pulse_grade: str = "unknown"  # the window's grade from those records
     minute_agrees: bool | None = None  # True if >= 5 of 6 parts pass; None is unknown (Team 3 14.3)
+    template_learned: bool | None = None  # Team 2 17.1: a pulse template learned from still parts (None: check off)
     spectral_hr: float | None = None  # heart rate from the window's spectrum
 
     def as_dict(self) -> dict:

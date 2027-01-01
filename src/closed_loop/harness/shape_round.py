@@ -33,11 +33,11 @@ import numpy as np
 
 from ..config import Config
 from ..presets import apply_preset
-from ..shape_rules import EVENING, FAST, LIVE, NO_RISE, NOT_JUDGED, SLOW, UNKNOWN, Minute, inject_rise, rise_slope
+from ..shape_rules import EVENING, FAST, LIVE, NO_RISE, NOT_JUDGED, PLATEAU, SLOW, UNKNOWN, Minute, inject_rise, rise_slope
 from .loaders import Recording
 
 KINDS = ("fast", "slow", "late_jump")
-ONSETS = (FAST, SLOW, NO_RISE, NOT_JUDGED)
+ONSETS = (FAST, SLOW, PLATEAU, NO_RISE, NOT_JUDGED)
 
 
 def variants(pcfg: Config) -> dict:
