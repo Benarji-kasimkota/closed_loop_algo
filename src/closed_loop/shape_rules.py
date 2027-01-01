@@ -11,18 +11,27 @@ slope no longer blocks an offer by itself:
   before the held window (Team 3 14.2 fix, Dec 31; it was 15 min, which read ramps longer than
   about 15 min as fast). The gap must be at least the 40-min per-person cap. With fewer than
   6 good minutes the slope cannot be judged, and the moment takes the slow-rise path.
-* Rise: the held window's median minus the pre-level. Rise time: from the first minute at
-  20% of the rise to the first minute at 70%.
-* Drift guard: if the 2 h that end where the pre-level starts sit more than 6 bpm above
-  resting, the moment goes to the evening list, not a live offer. The window never contains
+* Rise: the held window's median minus the pre-level. Rise time: from the last minute at or
+  below 20% of the rise (before the 70% minute) to the first minute at 70% (Team 3 15.1 M1,
+  Jan 1: the first minute above 20% let one noisy early minute make a fast rise read slow).
+  If no minute reaches 70% before the held window ends, the rise is slow.
+* Plateau (Team 3 15.2, Jan 1): a rise under 5 bpm takes the slow-rise path and is logged as
+  "plateau". Heart rate that stepped up 1 to 2.5 h earlier and stayed up leaves the pre-level
+  already high, so the rise reads near 0; before this it got a live offer.
+* Drift guard: if the median of the 2 h that end where the pre-level starts sits more than
+  6 bpm above resting (the median, so one burst cannot trip it; Team 3 M2), the moment goes to the evening list, not a live offer. The window never contains
   the ramp. With fewer than 60 good minutes in it, the guard has no vote and does not block.
   With the 10-min held window, the whole look-back is about 3 h.
 * Fast (rise time <= 10 min): the gate's normal rules.
-* Late jump: if the last 3 min alone rise by half the total rise or more, it counts as fast.
+* Late jump: if the median of the last 2 min is at least half the total rise above the median
+  of the 2 min ending 3 min earlier, it counts as fast (Team 3 M5: one minute against one
+  minute let a single noisy minute turn a slow rise into a live offer).
 * Slow (> 10 min): a live offer only if every good minute of the held window clears the
   gate's bpm floor by 5 bpm more; otherwise the evening list.
-* Per person: after 3 days with a confirmed episode, the fast limit becomes 1.5 times the
-  rise time of the slowest confirmed episode, capped at 40 min.
+* Per person: after confirmed episodes on 3 different days, the fast limit becomes 1.5 times
+  the rise time of the slowest confirmed episode, capped at 40 min. It only widens: it is never
+  below the default 10 min (Team 3 15.2). An episode the drift guard held is "confirmed, onset
+  unclear": logged, but it never widens the limit (Team 3 15.5).
 * Pilot logging: the rise time of every confirmed episode and near-miss is recorded, so the
   catch rate can be reported by onset type (fast, slow, no rise).
 
@@ -32,10 +41,16 @@ judge the slope; only heart rate is.
 **Two-signal rule (section 14).**
 
 * Part A (required when on): beat-interval and spectral heart rate agree (the shared test in
-  dsp/pulse_quality.py) in at least 80% of the held minutes; otherwise the window is unknown
-  and no offer goes out. A minute agrees when 5 of its 6 ten-second parts pass (section 14.3).
-* Part B (EDA), a setting off / veto / require. Veto blocks an offer only when EDA is good
-  and clearly flat; require blocks unless EDA is good and rising. Missing EDA never blocks.
+  dsp/pulse_quality.py) in at least 80% of the held window's minutes (8 of 10); a missing
+  minute counts as not agreeing (Team 3 M3); otherwise the window is unknown and no offer
+  goes out. A minute agrees when 5 of its 6 ten-second parts pass (section 14.3).
+* Part B (EDA), a setting off / veto / require, comparing the held window H with the
+  pre-level stretch P (Team 3 M4, Jan 1, following section 14). Veto blocks an offer only
+  when EDA is good in both and, over H, the level is not above P (a change of 0 or less, so a
+  falling level vetoes too) and there are no skin-conductance responses. Require blocks unless
+  EDA is good and the level is up at least 10% on P or the response rate is above P's. Good
+  EDA means a level above 0.05 uS, no flat or clipped stretch, and still minutes. Missing or
+  poor EDA never blocks.
 
 Every number is in ``config.ShapeConfig``; both rules are off by default until the
 public-data round (R1-R6, tools/run_lab_round.py) has been run.
@@ -50,7 +65,7 @@ import numpy as np
 from .config import ShapeConfig
 
 LIVE, EVENING, UNKNOWN = "live", "evening", "unknown"
-FAST, SLOW, NO_RISE, NOT_JUDGED = "fast", "slow", "no_rise", "not_judged"
+FAST, SLOW, NO_RISE, NOT_JUDGED, PLATEAU = "fast", "slow", "no_rise", "not_judged", "plateau"
 
 
 @dataclass
@@ -60,6 +75,7 @@ class Minute:
     agrees: bool | None = None
     eda: float | None = None
     scr: float | None = None
+    still: bool | None = None  # no movement this minute (Part B quality, Team 3 M4)
 
 
 class MinuteLog:
@@ -77,14 +93,14 @@ class MinuteLog:
         self._last_min = m
         good = f.hr_ok and f.hr is not None and f.signal_grade != "poor"
         self.rows.append(Minute(float(f.t_end), float(f.hr) if good else None, f.minute_agrees,
-                                f.eda_tonic, f.eda_scr_per_min))
+                                f.eda_tonic, f.eda_scr_per_min, getattr(f.motion, "value", f.motion) == "still"))
         while self.rows and self.rows[0].t < f.t_end - self.keep_s:
             self.rows.popleft()
         return True
 
     def add(self, t: float, hr: float | None, agrees: bool | None = None, eda: float | None = None,
-            scr: float | None = None) -> None:
-        self.rows.append(Minute(float(t), hr, agrees, eda, scr))
+            scr: float | None = None, still: bool | None = True) -> None:
+        self.rows.append(Minute(float(t), hr, agrees, eda, scr, still))
 
 
 def _between(rows, t0: float, t1: float) -> list:
@@ -102,6 +118,7 @@ class Slope:
     rise_s: float | None = None
     late_jump: bool = False
     limit_s: float | None = None
+    drift_held: bool = False  # Team 3 15.5: an episode held here is "confirmed, onset unclear"
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -138,9 +155,10 @@ def rise_slope(rows, held_t0: float, held_t1: float, resting_hr: float | None, g
         # Team 3 14.2 fix: the drift window ends where the pre-level starts, so it never holds the ramp
         drift_t1 = pre_t0 if cfg.drift_ends_at_pre_level else held_t0
         drift = [r.hr for r in _between(rows, drift_t1 - cfg.drift_s, drift_t1) if r.hr is not None]
-        if len(drift) >= cfg.drift_min_good_minutes and float(np.mean(drift)) - resting_hr > cfg.drift_max_above_rest_bpm:
-            return Slope(NOT_JUDGED, EVENING, f"drift guard: the 2 h before the pre-level sat {np.mean(drift) - resting_hr:.1f} "
-                         f"bpm above resting (limit {cfg.drift_max_above_rest_bpm:g})", limit_s=limit)
+        level = 0.0 if not drift else float(np.median(drift) if cfg.drift_stat == "median" else np.mean(drift))
+        if len(drift) >= cfg.drift_min_good_minutes and level - resting_hr > cfg.drift_max_above_rest_bpm:
+            return Slope(NOT_JUDGED, EVENING, f"drift guard: the 2 h before the pre-level sat {level - resting_hr:.1f} "
+                         f"bpm above resting (limit {cfg.drift_max_above_rest_bpm:g})", limit_s=limit, drift_held=True)
     if len(pre) < cfg.pre_min_good_minutes:
         why = f"pre-level has {len(pre)} good minutes ({cfg.pre_min_good_minutes} needed)"
         if cfg.no_pre_level == "slow_path":
@@ -156,18 +174,34 @@ def rise_slope(rows, held_t0: float, held_t1: float, resting_hr: float | None, g
         return Slope(NOT_JUDGED, EVENING, "no good minutes in the held window", pre_level=pre_level, limit_s=limit)
     held_level = float(np.median([r.hr for r in held]))
     rise = held_level - pre_level
-    if rise <= 0:
-        return Slope(NO_RISE, LIVE, "no rise over the pre-level: the gate's normal rules apply", pre_level, held_level,
-                     rise, limit_s=limit)
+    if rise < cfg.plateau_rise_bpm:
+        # Team 3 15.2: a plateau takes the slow-rise path (extra margin or evening list)
+        ok = _clears_margin(rows, held_t0, held_t1, resting_hr, gate_floor_bpm, cfg)
+        return Slope(PLATEAU, LIVE if ok else EVENING,
+                     f"plateau: rise {rise:.1f} bpm over the pre-level (under {cfg.plateau_rise_bpm:g})"
+                     + (", clears the gate by the extra margin" if ok else ", evening list"),
+                     pre_level, held_level, rise, limit_s=limit)
     path = [r for r in _between(rows, pre_t1, held_t1) if r.hr is not None]
     lo, hi = pre_level + cfg.low_frac * rise, pre_level + cfg.high_frac * rise
-    t_lo = next((r.t for r in path if r.hr >= lo), None)
-    t_hi = None if t_lo is None else next((r.t for r in path if r.t >= t_lo and r.hr >= hi), None)
+    t_hi = next((r.t for r in path if r.hr >= hi), None)
+    end = held_t1 if t_hi is None else t_hi
+    if cfg.t20_rule == "last_below":
+        # Team 3 M1: the last minute at or below 20% before the 70% minute (or before the end)
+        below = [r.t for r in path if r.t < end and r.hr <= lo]
+        t_lo = below[-1] if below else pre_t1  # above 20% since the gap: the rise began earlier
+    else:  # "first_above" (PR 8)
+        t_lo = next((r.t for r in path if r.hr >= lo), None)
+        if t_lo is not None and t_hi is not None and t_hi < t_lo:
+            t_hi = next((r.t for r in path if r.t >= t_lo and r.hr >= hi), None)
     rise_s = None if t_lo is None else (held_t1 - t_lo if t_hi is None else t_hi - t_lo)
-    # late jump: the last few minutes alone carry half the rise or more
-    last = held[-1].hr
-    before = [r.hr for r in path if r.t <= held_t1 - cfg.late_jump_s]
-    late = bool(before) and last - before[-1] >= cfg.late_jump_frac * rise - 1e-6  # tolerance: exactly half counts
+    if t_hi is None and rise_s is not None:
+        rise_s = max(rise_s, limit + 1.0)  # 15.2: 70% never reached before the end of H = slow
+    # late jump: the last minutes alone carry half the rise or more (Team 3 M5: medians of 2 min)
+    m = cfg.late_jump_median_s
+    last2 = [r.hr for r in _between(rows, held_t1 - m, held_t1) if r.hr is not None]
+    prev2 = [r.hr for r in _between(rows, held_t1 - cfg.late_jump_s - m, held_t1 - cfg.late_jump_s) if r.hr is not None]
+    late = bool(last2) and bool(prev2) and \
+        float(np.median(last2)) - float(np.median(prev2)) >= cfg.late_jump_frac * rise - 1e-6  # exactly half counts
     common = dict(pre_level=pre_level, held_level=held_level, rise_bpm=rise, rise_s=rise_s, late_jump=late, limit_s=limit)
     if late or (rise_s is not None and rise_s <= limit):
         why = "late jump: counted as fast" if late and not (rise_s is not None and rise_s <= limit) else \
@@ -182,30 +216,50 @@ def rise_slope(rows, held_t0: float, held_t1: float, resting_hr: float | None, g
 def part_a(rows, held_t0: float, held_t1: float, cfg: ShapeConfig) -> tuple[bool, float | None]:
     """(passed, share of held minutes that agree)."""
     held = _between(rows, held_t0, held_t1)
+    n = max(1, int(round((held_t1 - held_t0) / 60.0)))  # Team 3 M3: the window's length, not the rows present
     if not held:
-        return False, None
-    share = sum(1 for r in held if r.agrees is True) / len(held)
-    return share >= cfg.min_agree_share, share
+        return False, 0.0
+    share = min(1.0, sum(1 for r in held if r.agrees is True) / n)
+    return share >= cfg.min_agree_share - 1e-9, share
 
 
-def part_b(rows, held_t0: float, held_t1: float, cfg: ShapeConfig) -> tuple[bool, str]:
-    """(blocks, why). Missing or poor EDA never blocks."""
+def _eda_good(rs, cfg: ShapeConfig) -> list:
+    """Good EDA minutes (Team 3 M4): a reading above the minimum level on a still minute, with no
+    clipped reading; an empty list if the stretch has a flat (stuck) run."""
+    good = [r for r in rs if r.eda is not None and r.still is not False and cfg.eda_min_level_us < r.eda < cfg.eda_clip_us]
+    run, prev = 1, None
+    for r in good:
+        run = run + 1 if prev is not None and abs(r.eda - prev) < 1e-9 else 1
+        prev = r.eda
+        if run >= cfg.eda_flat_run_minutes:
+            return []
+    return good
+
+
+def part_b(rows, held_t0: float, held_t1: float, cfg: ShapeConfig, pre_t0: float | None = None,
+           pre_t1: float | None = None) -> tuple[bool, str]:
+    """(blocks, why). Missing or poor EDA never blocks. H is the held window, P the pre-level stretch."""
     if cfg.eda_mode == "off":
         return False, "EDA rule off"
-    held = _between(rows, held_t0, held_t1)
-    have = [r for r in held if r.eda is not None]
-    if not held or len(have) / len(held) < cfg.eda_min_good_share or len(have) < 2:
+    if cfg.eda_mode not in ("veto", "require"):
+        raise ValueError(f"unknown shape.eda_mode: {cfg.eda_mode}")
+    if pre_t1 is None:
+        pre_t1 = held_t0 - cfg.pre_gap_s
+        pre_t0 = pre_t1 - cfg.pre_len_s
+    held, pre = _between(rows, held_t0, held_t1), _between(rows, pre_t0, pre_t1)
+    gh, gp = _eda_good(held, cfg), _eda_good(pre, cfg)
+    n_h = max(1, int(round((held_t1 - held_t0) / 60.0)))
+    n_p = max(1, int(round((pre_t1 - pre_t0) / 60.0)))
+    if len(gh) / n_h < cfg.eda_min_good_share or len(gp) / n_p < cfg.eda_min_good_share or len(gh) < 2 or len(gp) < 2:
         return False, "EDA missing or poor: never blocks"
-    change = have[-1].eda - have[0].eda
-    scr = [r.scr for r in have if r.scr is not None]
-    rate = float(np.mean(scr)) if scr else 0.0
-    flat = abs(change) < cfg.eda_flat_tonic_us and rate < cfg.eda_flat_scr_per_min
-    rising = change >= cfg.eda_rise_tonic_us or rate >= cfg.eda_rise_scr_per_min
+    lh, lp = float(np.median([r.eda for r in gh])), float(np.median([r.eda for r in gp]))
+    rh = float(np.mean([r.scr or 0.0 for r in gh]))
+    rp = float(np.mean([r.scr or 0.0 for r in gp]))
     if cfg.eda_mode == "veto":
-        return (True, "EDA good and clearly flat") if flat else (False, "EDA not flat")
-    if cfg.eda_mode == "require":
-        return (False, "EDA good and rising") if rising else (True, "EDA good but not rising")
-    raise ValueError(f"unknown shape.eda_mode: {cfg.eda_mode}")
+        flat = lh - lp <= 0.0 and rh <= 0.0
+        return (True, "EDA good, level not above the pre-level and no responses") if flat else (False, "EDA not flat")
+    rising = lh >= lp * (1.0 + cfg.eda_rise_frac) or rh > rp
+    return (False, "EDA good and rising") if rising else (True, "EDA good but not rising")
 
 
 @dataclass
@@ -230,7 +284,7 @@ class ShapeRules:
         known = [r for _, r in self.confirmed if r is not None]
         if len(days) < c.personal_after_days or not known:
             return c.fast_rise_s
-        return float(min(c.personal_cap_s, c.personal_factor * max(known)))
+        return float(max(c.fast_rise_s, min(c.personal_cap_s, c.personal_factor * max(known))))
 
     def profile(self, t1: float, held_s: float, resting_hr: float | None, gate_floor_bpm: float = 0.0) -> Slope:
         return rise_slope(self.log.rows, t1 - held_s, t1, resting_hr, gate_floor_bpm, self.cfg, self.limit_s())
@@ -239,7 +293,7 @@ class ShapeRules:
         """Pilot logging: the rise time of a confirmed episode ("episode") or a near-miss ("near_miss")."""
         s = self.profile(t, held_s, resting_hr)
         self.research_log.append({"kind": kind, "t": t, **s.as_dict()})
-        if kind == "episode" and day is not None:
+        if kind == "episode" and day is not None and not s.drift_held:
             self.confirmed.append((day, s.rise_s))
         return s
 
@@ -260,7 +314,7 @@ class ShapeRules:
         if c.rise_slope and s.action == EVENING and out["action"] == LIVE:
             out["action"] = EVENING
             out["reasons"].append("rise-slope: " + s.reason)
-        blocks, why = part_b(self.log.rows, t0, now, c)
+        blocks, why = part_b(self.log.rows, t0, now, c)  # P = the pre-level stretch
         out["part_b"] = why
         if blocks and out["action"] == LIVE:
             out["action"] = EVENING

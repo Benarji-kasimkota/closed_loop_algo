@@ -466,3 +466,89 @@ def load_exam(root: str | Path) -> list[Recording]:
             rec.notes = notes + [EXAM_TZ_NOTE, "short sessions: run as lab sessions with the seed"]
             out.append(rec)
     return out
+
+
+# ---------------------------------------------------------------- Stress-Predict (Team 3 15.6, Jan 1)
+STRESS_PREDICT_NOTE = ("task windows read from the tags file as start/end pairs in time order; check against the "
+                       "dataset's readme on the first run")
+
+
+def _stress_predict_tags(folder: Path, subject: str) -> list[float]:
+    for name in (f"tags_{subject}.csv", f"{subject}_tags.csv", "tags.csv"):
+        for p in [folder / name, *folder.rglob(name)]:
+            if p.exists():
+                out = []
+                with open(p, newline="") as fh:
+                    for r in csv.reader(fh):
+                        for v in r:
+                            try:
+                                out.append(float(v))
+                            except ValueError:
+                                pass
+                return sorted(out)
+    return []
+
+
+@register("stress_predict")
+def load_stress_predict(root: str | Path, utc_offset_h: float | None = None) -> list[Recording]:
+    """Stress-Predict (Iqbal et al. 2022): one E4 folder per person (S01, S02, ...) with a tags
+    file that marks the stress tasks (Stroop, interview, hyperventilation) with rest between.
+
+    Team 3 15.6 uses it for R3. If a person's folder has no accelerometer file, the
+    accelerometer is filled with a still wrist (1 g on one axis) and the notes say so: motion
+    rules are then not tested on this person.
+    """
+    root = Path(root)
+    out = []
+    people = sorted(p for p in root.rglob("S[0-9]*") if p.is_dir() and (p / "BVP.csv").exists())
+    for person in people:
+        subject = person.name
+        files = dict(_e4_source(person))
+        notes = [STRESS_PREDICT_NOTE]
+        with files["BVP.csv"]() as fh:
+            b0, bfs, bvp = _read_e4(fh)
+        if bvp.size == 0 or bfs <= 0:
+            continue
+        bvp = resample(bvp.ravel(), bfs, MODEL_BVP_FS)
+        n_acc = int(len(bvp) / MODEL_BVP_FS * MODEL_ACC_FS)
+        if "ACC.csv" in files:
+            with files["ACC.csv"]() as fh:
+                a0, afs, acc = _read_e4(fh)
+            acc, unit = acc_to_g(acc.reshape(-1, 3))
+            skip = int(round((b0 - a0) * afs))
+            acc = resample(acc[skip:] if skip > 0 else acc, afs, MODEL_ACC_FS)
+            notes.append(f"accelerometer read as {unit}")
+        else:
+            acc = np.tile([0.0, 0.0, 1.0], (n_acc, 1))
+            notes.append("no accelerometer: filled with a still wrist, so motion rules are not tested here")
+        eda = temp = None
+        efs = tfs = 4.0
+        if "EDA.csv" in files:
+            with files["EDA.csv"]() as fh:
+                _, efs, e = _read_e4(fh)
+            eda = e.ravel() if e.size and efs > 0 else None
+        if "TEMP.csv" in files:
+            with files["TEMP.csv"]() as fh:
+                _, tfs, t = _read_e4(fh)
+            temp = t.ravel() if t.size and tfs > 0 else None
+        tags = [t - b0 for t in _stress_predict_tags(person, subject)]
+        segs = []
+        for i in range(0, len(tags) - 1, 2):
+            if tags[i + 1] > tags[i]:
+                segs.append((tags[i], tags[i + 1], "stress_task"))
+        dur = len(bvp) / MODEL_BVP_FS
+        rest, prev = [], 0.0
+        for a, b, _ in segs:
+            if a > prev:
+                rest.append((prev, a, "rest"))
+            prev = b
+        if prev < dur:
+            rest.append((prev, dur, "rest"))
+        if not segs:
+            notes.append("no tags found: the whole recording is unlabelled")
+        rec = Recording("Stress-Predict", subject, bvp, MODEL_BVP_FS, acc, MODEL_ACC_FS, eda, efs or 4.0,
+                        temp, tfs or 4.0, segments=sorted(segs + rest), start_unix=b0, notes=notes)
+        if utc_offset_h is not None:
+            rec.local_start_s = local_seconds(b0, utc_offset_h)
+        out.append(rec)
+    return out

@@ -173,3 +173,26 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 2. **Drift guard window.** Answered by Team 3 (sec 14.2, Dec 31): the 2 h window now ends where the pre-level starts, has no vote with under 60 good minutes, and a pre-level with under 6 good minutes takes the slow-rise path instead of blocking. In the shape round's injected rises the stretch has no 2 h of history before the pre-level, so the drift guard has no vote there.
 3. **Per-person limit** is taken literally: 1.5 times the slowest confirmed rise after 3 days, capped at 40 minutes, with no floor, so a person whose episodes all rose in 3 minutes gets a 4.5 min limit. Is a floor (for example the 10 min default) wanted?
 4. With the base 5 min held window (the presets use 10), a 3 min late jump is more than half the window, so it is sometimes read as a slow rise. Should the late-jump test use the minutes before the jump instead of the held median?
+
+## Day 6 (Jan 1)
+
+### Answers recorded (Team 1)
+- Keep "Panic or sudden fear" as the first choice.
+- "Nothing I noticed" teaches the ordinary level once its day closes with no panic label.
+- 36 h before a day's ordinary answers count is right.
+- Automatic labels never move the levels (`adaptive.ordinary_from_auto` stays off).
+- Still open between Team 1 and Team 3: the weight of a "slow building" answer (`slow_building_weight`).
+
+### For bennu and the clinicians (emergency step)
+1. Automatic 9-1-1 call against a call-back from a monitoring centre. Auto call is off until the pilot.
+2. 988 is US only; what to offer outside the US.
+3. The hard-sign numbers (150 bpm, under 40 or 20 below resting, pulse lost, a 30 bpm fall in 2 min) are placeholders for a cardiologist to set.
+
+### For Team 1 (Psychology)
+1. The WESAD anxiety score reverses items 1, 4 and 6 (at ease, relaxed, pleasant). Is that the right item order?
+
+### For Team 3 (Algorithm)
+1. **R3 with too few stress tasks.** Answered by Team 3 (sec 15.8, Jan 1): `--allow-unjudged-r3` now follows their procedure (docs/TESTING.md).
+2. **M8 and M9.** Built: the injected-rise grid runs in tuning under the flag and again on the frozen settings; the step check runs on the frozen settings.
+3. ~~Which gate preset should round 1 replay with?~~ Answered (Team 3 15.9, Jan 1): both, as two separate runs with their own tuning and frozen settings; R1 on the daily run, R2 on the weekly run, the rest side by side with no recommendation. Built.
+4. ~~Should the 40-minute climbs use a longer stretch?~~ Answered (Team 3 15.9, Jan 1): yes, the whole ramp, the held window and 10 quiet minutes before the ramp (about 80 minutes), never cut; scored with the usual slow-rise mark and reported as "longer than the rule's window". Built.

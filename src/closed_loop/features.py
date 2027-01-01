@@ -96,15 +96,19 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
     pq = cfg.pulse_quality
     if pq.enabled:
         # Team 2 section 16: one quality record per 10 s part (likeness, agreement, motion as context)
-        recs = pulse_quality.grade_parts(x, peaks, acc_kept, s, pq, pulses)
+        recs = pulse_quality.grade_parts(x, peaks, acc_kept, s, pq, pulses, raw=np.asarray(window.ppg, float))
+        f.template_learned = pulses.learned if pulses is not None else False
         f.quality_records = [r.as_dict() for r in recs]
         f.pulse_grade = pulse_quality.summary_grade(recs, s.grade_min_usable_subwindows)
         f.minute_agrees = pulse_quality.minute_agrees(recs, pq)
         f.spectral_hr = spectral_rate(x, s.ppg_fs)
         if pq.use_for_grade and len(recs) == len(g.parts):
+            # Team 2 17.1 item 4: the new grade joins the old rules instead of replacing them, so
+            # the interval rule, the clean-seconds check and the motion cap all still apply
             from dataclasses import replace as _replace
-            g = _replace(g, parts=tuple(r.grade for r in recs), motion_limited=tuple(False for _ in recs),
-                         rhythm_locked=any(r.set_by == "rhythm_lock" for r in recs))
+            rank = {grade_mod.POOR: 0, grade_mod.FAIR: 1, grade_mod.GOOD: 2}
+            parts = tuple(min(old, r.grade, key=lambda v: rank[v]) for old, r in zip(g.parts, recs))
+            g = _replace(g, parts=parts, rhythm_locked=g.rhythm_locked or any(r.set_by == "rhythm_lock" for r in recs))
     f.grades = g.parts
     f.rhythm_locked = g.rhythm_locked
     f.signal_grade = g.summary(s.grade_min_usable_subwindows)
@@ -134,6 +138,13 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
             f.hr_ok = True
         no_motion_gate = not any(g.motion_limited)
         all_usable = all(p != grade_mod.POOR for p in g.parts)
+        if pq.enabled and pq.use_for_grade:
+            # 17.1 item 4: HRV only from a run of good parts lasting hrv_needs_good_s
+            run = longest = 0.0
+            for (lo, hi), gr in zip(g.part_bounds_s, g.parts):
+                run = run + (hi - lo) if gr == grade_mod.GOOD else 0.0
+                longest = max(longest, run)
+            all_usable = all_usable and longest >= pq.hrv_needs_good_s - 1e-6
         if mclass != MotionClass.ACTIVE and all_usable and no_motion_gate and f.accepted_frac >= cfg.quality.window_min_accept_frac:
             diffs = bq.successive_pairs(regular_only=cfg.quality.hrv_drop_rr_irregular)
             if len(diffs) >= 5:

@@ -34,10 +34,12 @@ src/closed_loop/
   messages.py        every word the wearer sees
   classifier.py      label store and the hard rules a personal model must keep
   pipeline.py        ClosedLoop: wires it all together
-  harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests, shape round (T11)
+  harness/           public-data test harness (Team 3 test plan): loaders, ECG reference, scoring, tests, shape round (T11),
+                     test round 1 (round1.py, day 6)
 tools/
   run_public_tests.py  runs the harness on datasets you downloaded
   run_lab_round.py     one resumable round over every dataset listed in a JSON file (datasets.example.json)
+  run_round1.py        test round 1: split, tune, freeze, test once (docs/TESTING.md)
   parameter_table.py   writes docs/PARAMETERS.md
 docs/
   DESIGN.md          design spec, each choice traced to a team finding or paper

@@ -257,10 +257,16 @@ class ClosedLoop:
         if not quiet and self._personal_hold:
             # Level 1 only: the personal model never touches Level 2 or a safety message.
             quiet, quiet_reason = True, "personal model: rises like this were usually not arousal for this person"
+        cold = c.pulse_quality.enabled and c.pulse_quality.hold_offers_until_learned and f.template_learned is False
+        if not quiet and cold:
+            # Team 3 15.6 and Team 2 17.1 (Jan 1): no gentle offer until the pulse template has
+            # been learned from still minutes. Level 1 only; the safety path is never held.
+            quiet, quiet_reason = True, "cold start: no pulse template learned from still minutes yet"
         acts = self.actions.plan(res.level, res.previous, now, f.breathing_rate, flags,
                                  quiet_level1=quiet, quiet_reason=quiet_reason)
         if (c.two_check.enabled and tc is not None and tc["passed"] and res.level == Level.RISING
-                and res.previous == Level.RISING and self.baseline.offers_allowed(now) and not self._personal_hold):
+                and res.previous == Level.RISING and self.baseline.offers_allowed(now) and not self._personal_hold
+                and not cold):
             acts += self.actions.gentle_offer(now)  # the checks agreed after the rise began
         if tc is not None:
             res.reasons.append(f"two checks: {tc['reason']} (alpha {tc['alpha']:.3f})")
@@ -342,7 +348,7 @@ class ClosedLoop:
             merged = any(a.command == Command.PHONE_CHECK_IN and a.params.get("escalation") for a in acts + out)
             self._recovery_started(now, merged)
         if self.recovery is not None:
-            prompting = self.escalation.state.stage.value in ("check_in", "no_answer", "countdown")
+            prompting = self.escalation.prompting
             out += self.recovery.step(now, f, prompting, merged_prompt=getattr(self, "_recovery_merged", False))
             self._recovery_merged = False
             if self.recovery.done:
@@ -415,7 +421,13 @@ class ClosedLoop:
         counted = any(x.confirmed or (x.level_note or "").startswith(("confirmed", "waiting for the day"))
                       for x in self.label_log.same_episode(lab))
         lab._two_candidates = two_candidates
-        self.level_rules.consider(lab, rise, two_candidates=two_candidates, already_counted=counted, auto=auto)
+        onset, unclear = None, False
+        if self.cfg.shape.rise_slope and lab.choice == "sudden_fear":
+            # Team 3 (Jan 1): fast or slow comes from heart rate only
+            prof = self.shape.profile(lab.episode_t, self.two_check.gate_window_s, self.actions.resting_hr)
+            onset, unclear = prof.onset, bool(prof.drift_held)
+        self.level_rules.consider(lab, rise, two_candidates=two_candidates, already_counted=counted, auto=auto,
+                                  onset=onset, onset_unclear=unclear)
         self._after_level_rules(lab)
 
     def _after_level_rules(self, lab) -> None:
@@ -482,7 +494,8 @@ class ClosedLoop:
         lab = self.label_log.add_symptoms(label_id, answers)
         counted = any(x.confirmed for x in self.label_log.same_episode(lab))
         if not lab.confirmed:
-            self.level_rules.consider(lab, lab.rise_bpm, two_candidates=getattr(lab, "_two_candidates", False),
+            self.level_rules.consider(lab, lab.rise_bpm, onset=lab.onset_kind, onset_unclear=lab.onset_unclear,
+                                      two_candidates=getattr(lab, "_two_candidates", False),
                                       already_counted=counted)
             self._after_level_rules(lab)
         return self.label_log.safety_line(lab)
@@ -533,7 +546,21 @@ class ClosedLoop:
         return self.escalation.answer(better, now, f, self.baseline.median("hr", f) if f else None)
 
     def accept_second_session(self, now: float) -> Action:
+        st = self.escalation.state
+        if st.stage.value == "not_yet" and st.screen == "second_session":
+            self.escalation.offer_answer(True, now)
         return self.user_start_breathing(now)
+
+    def responded(self, now: float, how: str = "tap") -> list[Action]:
+        """Any tap (or a wrist turn) during the responsiveness check, no answer or the countdown
+        (Team 1, Jan 1). Leads to the not-yet screens."""
+        return self.escalation.responded(now, self._last_features, how=how)
+
+    def offer_answer(self, accepted: bool, now: float) -> list[Action]:
+        """The wearer's answer on the not-yet screen on show (extra round, contact, 988, call button)."""
+        if accepted and self.escalation.state.screen == "second_session":
+            return [self.accept_second_session(now)]
+        return self.escalation.offer_answer(accepted, now)
 
     def contact_requested(self, now: float) -> list[Action]:
         return self.escalation.contact_requested(now)
@@ -599,7 +626,7 @@ class ClosedLoop:
             self.symptoms_for_evening.append(lab)
             out = [Action(Command.PHONE_MESSAGE, {"message_id": "live_tap_logged", "label_id": lab.id})]
             if not self.actions.pacer.running:
-                out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing",
+                out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing_tap",
                                                                    "reason": "panic_tap"}))
             return out
         return self.label_log.symptom_questions(lab)

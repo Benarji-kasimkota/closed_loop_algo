@@ -112,6 +112,40 @@ python tools/run_lab_round.py datasets.json --out results
 
 Also reported: stress tasks still caught with the rules on, by onset type, and the share of stress-task minutes marked unknown with 5 of 6 against 4 of 6 (keep 5 of 6 unless it drops more than 20% of stress-task openings, Team 3 14.3). Results go in `results.json` as `T11_shape` rows and in `summary.md`.
 
+## Test round 1 (Phase B day 6, Jan 1; Team 3 doc 15.6 and 15.7)
+
+`tools/run_round1.py` runs round 1 on your own laptop, from the same datasets.json as above (add `stress_predict` if you have it). It has three steps, and the order matters:
+
+```
+python tools/run_round1.py datasets.json --check
+python tools/run_round1.py datasets.json --stage tune
+git add results/round1/frozen.json && git commit -m "Round 1: frozen config"
+python tools/run_round1.py datasets.json --stage test
+```
+
+1. **Split.** WESAD and PPG-DaLiA people are split with a fixed seed into 8 tuning and 7 test people each; `split.json` lists them.
+2. **Tune** on the tuning people only, over 54 settings: fast-rise limit 5, 10 or 15 min; a minute agrees with 4 or 5 of its 6 parts; skin conductance off, veto or require; slow-rise margin +3, +5 or +8 bpm. The choice: pass R3 and R6, then remove the most look-alike openings; on a tie, hold back fewer offers. The choice is written to `frozen.json` with its config hash; commit it before testing.
+3. **Test once** on the test people and Test B (Stress-Predict, BIG IDEAs, ADARP; nurse and exam reported only). It refuses to run without `frozen.json`, with a changed config, or a second time unless `--retest`, which the results record.
+
+| Mark | What it checks | Fail mark (Team 3 placeholders) |
+|---|---|---|
+| R3 | stress-task openings kept with the rules on, only for WESAD people whose own anxiety score rose after the stress task and tasks with 1 h of recording before them; Stress-Predict the same way | under 80% (70% with the veto); under 10 openings is too few to judge |
+| R4 | look-alike openings (exercise, known arousal) removed; lunch on its own line by motion grade | under 30% |
+| R6 | safety flags identical rules off and on, and movement always cancels a countdown | any difference |
+| R7 | minutes the rules trust that are over 10 bpm off the chest ECG | over 5% |
+| test vs tuning | the test share against the tuning share, R3 and R4 | more than 15 points below |
+
+The five label groups (calm rest, lab stress, exercise, known arousal, unknown) are in `round1.DEFAULT_LABEL_GROUPS`; `--groups file.json` changes them. The fail marks are in `round1.ROUND1_LIMITS`; `--limits file.json` changes them. Openings less than 30 minutes apart count once. Offers are counted in calm rest, exercise and known arousal; driving and working are listed, not counted. Every share has a 95% interval, every count has a row per person and per dataset, and when one person makes more than half the openings the result is also given without them. `summary.md` puts the marks side by side; `test.json` has everything.
+
+Two things to know before the first run:
+- WESAD's stress task often starts less than an hour into the recording, so the 1-hour history rule may leave too few judged stress openings, and then no setting passes R3 and nothing is frozen. The harness says so. Team 3 can change `history_s` in a limits file, or you can pass `--allow-unjudged-r3`, which follows Team 3's procedure (doc sec 15.8): the two-signal roll-up and skin-conductance mode are chosen on R3 counted without the slope rule (every stress task of the judged people, no history rule); the slope settings are chosen on the injected-rise grid (at least 90% of fast rises kept, then the most look-alikes removed); a group that can't be judged keeps the spec defaults, never the most-removals setting. R3 is then reported "not judged", never passed, and `frozen.json` and the results say the flag was used.
+- Both gate presets run by default (Team 3 15.9), as two separate runs, each with its own tuning, frozen settings and results, in `results/round1/one_a_day` and `results/round1/one_a_week`. R1 (openings outside stress on long-wear) is judged on the daily run and R2 on the weekly run; everything else is reported for both, side by side in `results/round1/summary.md`, with no pick between them, since one a day or one a week is bennu's choice. Commit both `frozen.json` files before the test. `--preset one_a_day` or `--preset one_a_week` reruns one run alone.
+
+Two more checks from Team 3 (15.7 and 15.8):
+- **Injected-rise grid (M8):** rises of +12, +20 and +30 bpm that reach 70% in 2, 5, 10, 20 or 40 minutes and are held 5, 8 or 15 minutes, 20 per recording per cell, in each person's own quiet minutes, at the 15 and 40 minute gaps. A cell is judged with at least 200 rises from at least 10 people. The ramp is never cut (Team 3 15.9): each stretch holds 10 quiet minutes, the whole ramp and the held window, or the pre-level, the longest gap and the held window if that is longer, so the 40-minute climbs need about 80 quiet minutes, which lab recordings often lack and BIG IDEAs and ADARP have. When a ramp starts before the pre-level, the pre-level sits on its foot; those cells are scored with the usual slow-rise mark (the evening list, or a live offer only with the extra margin) and reported on their own line as "longer than the rule's window". Fast rises (70% within 10 minutes) pass at 90% kept. It chooses the slope settings under the flag, and runs again on the frozen settings in the test stage.
+- **Step check (M9, R5b):** heart rate steps up 10 to 20 bpm 2 to 3 hours before and stays up; none may get a live offer. Also checked: a drift window with under 60 good minutes never blocks by itself. It runs in the test stage on the frozen settings and needs about 3 hours of quiet minutes, so in practice BIG IDEAs or ADARP. Round 1 is complete only when it has been judged (`round_complete` in `test.json`).
+- The WESAD anxiety score reverses items 1, 4 and 6 (at ease, relaxed, pleasant). That is the developers' reading of the readme; Team 1 to check.
+
 ## Chest-strap ECG reference (Pan-Tompkins inputs, Dec 31)
 
 When the pilot adds a chest-strap ECG as the reference for wrist beats, Teams 2 and 3 recommend a modern detector (NeuroKit's, the UNSW detector or Pan-Tompkins++) rather than plain Pan-Tompkins, which scores under 80% F1 on noisy ECG. The harness's own ECG reference for WESAD is unchanged. The new beat rules (lockout, second hump, second look, signal-to-noise) are tested on synthetic data only (`tests/test_pan_tompkins.py`).

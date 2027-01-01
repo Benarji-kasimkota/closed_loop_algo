@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .config import LabelConfig
-from .messages import (BODY_DETAILS, BODY_HINT, LABEL_OPTIONS, LEGACY_LABELS, PANIC_SYMPTOMS,
+from .messages import (BODY_DETAILS, BODY_HINT, EXTRA_SYMPTOMS, LABEL_OPTIONS, LEGACY_LABELS, PANIC_SYMPTOMS,
                        SAFETY_LINE_SYMPTOMS, SYMPTOM_QUESTIONS)
 from .records import Action, Command, MotionClass
 
@@ -46,6 +46,7 @@ AUTO_SOURCES = ("auto_motion", "auto_sleep")
 SOURCES = WEARER_SOURCES + AUTO_SOURCES
 MODEL_CHOICES = ("sudden_fear", "stress", "body")  # "nothing", "dont_remember" and "sleep" do not train
 SYMPTOM_KEYS = tuple(k for k, _ in PANIC_SYMPTOMS)
+EXTRA_SYMPTOM_KEYS = tuple(k for k, _ in EXTRA_SYMPTOMS)  # shown after the 13, never counted toward 4
 
 
 def canonical(choice: str) -> str:
@@ -72,7 +73,9 @@ class Label:
     # Team 1 day 5 (Dec 31): the label record
     stated_start_t: float | None = None  # the wearer's own answer to "When did it start?"
     built_fast: bool | None = None  # "Did it build up to its worst within about 10 minutes?"
-    symptom_count: int | None = None
+    symptom_count: int | None = None  # of the 13 DSM-5 symptoms only; "fainted" is not counted (Team 1, Jan 1)
+    onset_kind: str | None = None  # from heart rate only: fast, slow, plateau, not_judged (Team 3, Jan 1)
+    onset_unclear: bool = False  # confirmed, but the drift guard held the window
     strength: int | None = None  # 0-10, rough: evening strength is skewed by peak and end
     body_detail: str | None = None
     low_confidence: bool = False
@@ -94,7 +97,8 @@ class Label:
                 "source": self.source, "live": self.live, "delay_h": self.delay_h, "raw": self.raw,
                 "symptoms": self.symptoms, "onset_t": self.onset_t, "rise_bpm": self.rise_bpm,
                 "gate_opened": self.gate_opened, "searchback": self.searchback, "stated_start_t": self.stated_start_t,
-                "built_fast": self.built_fast, "symptom_count": self.symptom_count, "strength": self.strength,
+                "built_fast": self.built_fast, "symptom_count": self.symptom_count,
+                "onset_kind": self.onset_kind, "onset_unclear": self.onset_unclear, "strength": self.strength,
                 "body_detail": self.body_detail, "low_confidence": self.low_confidence, "episode_id": self.episode_id,
                 "day": self.day, "confirmed": self.confirmed, "level_note": self.level_note}
 
@@ -117,11 +121,11 @@ class LabelLog:
         return lab
 
     def _episode_for(self, lab: Label, merge_s: float) -> int:
-        """Team 1 day 5: a live tap and an evening moment within 30 min are one episode."""
+        """Team 1 day 6 (Jan 1): any two wearer labels within 30 min are one episode (day 5 merged
+        only a live tap with an evening moment, so two live taps made two episodes)."""
         if lab.source in WEARER_SOURCES:
             for x in reversed(self.labels):
-                if x.source in WEARER_SOURCES and x.episode_id is not None and abs(x.episode_t - lab.episode_t) <= merge_s \
-                        and x.source != lab.source:
+                if x.source in WEARER_SOURCES and x.episode_id is not None and abs(x.episode_t - lab.episode_t) <= merge_s:
                     return x.episode_id
         return 1 + max((x.episode_id or 0 for x in self.labels), default=0)
 
@@ -140,7 +144,7 @@ class LabelLog:
         fixed order) and strength 0-10."""
         if not self.cfg.symptom_questions or lab.choice != "sudden_fear" or lab.source not in WEARER_SOURCES:
             return []
-        opts = {"built_fast": ["yes", "no", "not_sure"], "symptoms": list(SYMPTOM_KEYS),
+        opts = {"built_fast": ["yes", "no", "not_sure"], "symptoms": list(SYMPTOM_KEYS) + list(EXTRA_SYMPTOM_KEYS),
                 "strength": list(range(11))}
         return [Action(Command.PHONE_SYMPTOM_QUESTION, {"label_id": lab.id, "key": k, "message_id": m,
                                                          "options": opts[k], "multiple": k == "symptoms",
@@ -159,7 +163,7 @@ class LabelLog:
             if k == "built_fast" and v not in (True, False, None):
                 raise ValueError("built_fast: yes (True), no (False) or not sure / skipped (None)")
             if k == "symptoms" and v is not None:
-                bad = [x for x in v if x not in SYMPTOM_KEYS]
+                bad = [x for x in v if x not in SYMPTOM_KEYS and x not in EXTRA_SYMPTOM_KEYS]
                 if bad:
                     raise ValueError(f"unknown symptoms: {bad}")
             if k == "strength" and v is not None and (not isinstance(v, int) or not 0 <= v <= 10):
@@ -168,14 +172,15 @@ class LabelLog:
         if "built_fast" in answers:
             lab.built_fast = answers["built_fast"]
         if answers.get("symptoms") is not None:
-            lab.symptom_count = len(set(answers["symptoms"]))
+            lab.symptom_count = len(set(answers["symptoms"]) & set(SYMPTOM_KEYS))  # "fainted" not counted
         if "strength" in answers:
             lab.strength = answers["strength"]
         return lab
 
     @staticmethod
     def safety_line(lab: Label) -> list[Action]:
-        """Team 1 day 5: chest pain or trouble breathing tapped -> the 9-1-1 line. Never 'that was just panic'."""
+        """Team 1 day 5 and day 6: chest pain, trouble breathing, choking or fainting tapped -> the
+        9-1-1 line. Never 'that was just panic'."""
         tapped = set((lab.symptoms or {}).get("symptoms") or [])
         if tapped & set(SAFETY_LINE_SYMPTOMS):
             return [Action(Command.PHONE_MESSAGE, {"message_id": "symptom_safety_line", "urgent": False,

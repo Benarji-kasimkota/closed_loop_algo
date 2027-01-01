@@ -2,7 +2,8 @@
 
 Rules (Team 3 6.7, Team 1 design cautions):
   * Describe, never diagnose: say what the watch sees, never "you're having a
-    panic attack". The word "panic" never appears in anything the wearer sees.
+    panic attack". The watch never says what it thinks a moment was; "panic"
+    appears only as a choice the wearer picks (Team 1, Jan 1).
   * Never reassure that symptoms are harmless: a heart attack shares panic's
     chemistry and symptoms (Little 1986, Slavikova 2007, Fieraru 2026).
   * Calm, action-first wording: alarm-style alerts raised anxiety and skin
@@ -19,6 +20,8 @@ draft for Team 1 to review.
 
 MESSAGES: dict[str, str] = {
     "offer_breathing": "Your body seems a bit keyed up. Want to breathe slowly with me for a few minutes?",
+    # Team 1 day 6 (Jan 1): after the wearer's own panic tap the offer names no body state
+    "offer_breathing_tap": "Want to breathe slowly with me for a few minutes?",
     "pacer_started": "Let's breathe slowly together. Follow the gentle pulses on your wrist.",
     "check_in": "How are you right now?",
     "red_flag_chest_pain": "Do you have any chest pain or pressure?",
@@ -38,19 +41,28 @@ MESSAGES: dict[str, str] = {
     "baseline_shift": "Your readings this week look different from your usual. Has anything changed, like a new medicine, illness, travel, a new job or the season?",
     "post_episode": "Your heart rate is back near your usual. That lasted {minutes} minutes. You got through it.",
     # v0.2 escalation step (Feasibility Report). Calm words, one large tap, no fast vibration.
-    "pacer_check_in": "Do you feel better now? Tap once for yes, or turn your wrist for no.",
-    "pacer_check_in_again": "Checking in again. Do you feel better now? Tap once for yes.",
+    # Phase B day 6 (Team 1, Team 3 15.7): the settling check and the responsiveness check are kept apart.
+    "pacer_check_in": "Do you feel better now?",
+    "pacer_check_in_again": "Checking in again. Do you feel better now?",
+    "responsive_check": "Tap anywhere, or turn your wrist, to let me know you're there.",
+    "responsive_check_again": "Tap anywhere to let me know you're there.",
     "second_session_offer": "That's okay. Would you like another round of slow breathing?",
     "contact_offer": "Would you like me to message your trusted contact so they can check on you?",
-    "call_button": "If this is a medical emergency, you can call emergency services from here.",
-    "countdown": "You haven't answered and your heart rate is very high. Calling emergency services in {seconds} seconds. Tap to cancel.",
-    "countdown_cancelled": "Okay, no call. I'm still here. The slow breathing can keep running.",
-    "emergency_call_ready": "You haven't answered. Your trusted contact has been told. Tap here to call emergency services.",
+    "crisis_line_offer": "Would you like to talk to someone now? You can call or text 988.",
+    "call_button": "For a medical emergency, you can call 9-1-1 from here.",
+    "countdown": "You haven't answered. Calling for help in {seconds} seconds. Tap anywhere to cancel.",
+    "countdown_call_button": "You haven't answered. The call button will come up in {seconds} seconds. Tap anywhere to cancel.",
+    "countdown_cancelled": "Okay, no call. I'm still here.",
+    "emergency_call_ready": "You haven't answered. Your trusted contact has been told. Tap here to call 9-1-1.",
+    "emergency_call_ready_no_contact": "You haven't answered. Tap here to call 9-1-1.",
     # Sent to the trusted contact, never to the wearer. Never says "unconscious":
     # a watch cannot sense consciousness, only whether the person answers (Team 2).
-    "contact_no_answer": "{name}'s watch asked twice whether they felt better and they did not answer. Heart rate {hr} bpm ({grade} signal). Location attached. Please check on them.",
+    "contact_no_answer": "{name}'s watch checked on them twice and they did not respond. Heart rate {hr} bpm ({grade} signal). Location attached. Please check on them.",
     "contact_wearer_asked": "{name} asked their watch to let you know they're having a hard time and would like you to check on them. Location attached.",
     "contact_emergency_called": "{name}'s watch called emergency services. They did not answer two prompts. Heart rate {hr} bpm ({grade} signal). Location attached.",
+    # Played on the emergency call when auto_call is on (off by default). Says what the watch saw, never
+    # "unconscious" (Team 1, Team 3 15.7).
+    "emergency_call_recording": "This is an automated call from a wearable. The wearer did not respond to two prompts and has not moved. Heart rate {hr} bpm, signal grade {grade}. Their location is being sent.",
     # v0.2 label tap after an episode (Team 1 Phase B day 2): the only way to tell
     # a sudden wave of fear from stress. Feeds the per-person calibration path.
     "label_tap": "When you have a moment: what was that like?",
@@ -70,7 +82,9 @@ MESSAGES: dict[str, str] = {
     "symptom_built_fast": "Did it build up to its worst within about 10 minutes?",
     "symptom_list": "What did you feel? Tap any.",
     "symptom_strength": "At its worst, how strong? 0 to 10",
-    "symptom_safety_line": "If this happens again with chest pain, fainting or trouble breathing, call 9-1-1.",
+    # Team 1 day 6 (Jan 1): said for now as well as next time
+    "symptom_safety_line": ("Chest pain, fainting or trouble breathing can have other causes. If you have any of them "
+                            "now, call 9-1-1. If they come back, call 9-1-1 then too."),
     "body_detail": "What was it? (You can skip this.)",
     # Team 1 day 5: the one-tap live label (a long-press on the watch)
     "live_tap_logged": "Logged. When did it start?",
@@ -121,7 +135,9 @@ PANIC_SYMPTOMS = (
     ("tingling", "Tingling or numb"), ("unreal", "Feeling unreal"), ("control", "Fear of losing control"),
     ("dying", "Fear of dying"), ("choking", "Choking"), ("nausea", "Nausea"),
 )
-SAFETY_LINE_SYMPTOMS = ("chest", "breath", "choking")
+# Team 1 day 6 (Jan 1): outside the 13 DSM-5 items, never counted toward 4, but it gets the safety line
+EXTRA_SYMPTOMS = (("fainted", "Fainted or nearly fainted"),)
+SAFETY_LINE_SYMPTOMS = ("chest", "breath", "choking", "fainted")
 
 # Asked after a "Panic or sudden fear" answer (Team 1 day 5); every one can be skipped.
 SYMPTOM_QUESTIONS = (

@@ -29,15 +29,17 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import math
+
 import numpy as np
 
 from ..config import Config
 from ..presets import apply_preset
-from ..shape_rules import EVENING, FAST, LIVE, NO_RISE, NOT_JUDGED, SLOW, UNKNOWN, Minute, inject_rise, rise_slope
+from ..shape_rules import EVENING, FAST, LIVE, NO_RISE, NOT_JUDGED, PLATEAU, SLOW, UNKNOWN, Minute, inject_rise, rise_slope
 from .loaders import Recording
 
 KINDS = ("fast", "slow", "late_jump")
-ONSETS = (FAST, SLOW, NO_RISE, NOT_JUDGED)
+ONSETS = (FAST, SLOW, PLATEAU, NO_RISE, NOT_JUDGED)
 
 
 def variants(pcfg: Config) -> dict:
@@ -304,3 +306,149 @@ def shape_round(recordings: list[Recording], cfg: Config | None = None, presets:
     for rec in recordings:
         run.add(rec)
     return run.results()
+
+
+# ---------------------------------------------------------------- Team 3 M8 and M9 (doc 15.7 and 15.8, Jan 1)
+R5_GRID = {"_note": "Team 3 15.7 M8 (Jan 1): injected-rise grid, placeholders",
+           "amps_bpm": [12.0, 20.0, 30.0], "reach70_min": [2, 5, 10, 20, 40], "held_min": [5, 8, 15],
+           "per_cell": 20, "min_people": 10, "min_per_cell": 200, "gaps_s": [900.0, 2400.0],
+           "fast_reach_max_min": 10, "fast_keep": 0.9, "quiet_before_ramp_min": 10}
+
+R5B = {"_note": "Team 3 15.7 M9 (Jan 1): a step 2 to 3 h before the held window goes to the evening list",
+       "step_before_min": [120, 180], "step_bpm": [10.0, 20.0], "held_min": 10, "per_person": 20}
+
+
+def _rest_of(run: list) -> float | None:
+    good = [x for x in run if x is not None]
+    return float(np.median(good)) if good else None
+
+
+def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, seed: int = 0) -> dict:
+    """Team 3 M8: rises of +12, +20 and +30 bpm that reach 70% in 2 to 40 min (ramp X / 0.7) and are
+    held 5, 8 or 15 min, injected into each person's own quiet minutes and read by the slope rule.
+
+    people: {name: replay rows with the rules off}. Every gap in ``gaps_s`` reads the same stretches,
+    which are long enough for the longest gap (Team 3: a 40-min stretch for both gaps). A cell is
+    judged only with at least ``min_per_cell`` injections from at least ``min_people`` people.
+
+    The ramp is never cut (Team 3 15.9): a stretch holds 10 quiet minutes, the whole ramp and the
+    held window, or the pre-level, the longest gap and the held window, whichever is longer (about
+    80 min for the 40-min climb; lab recordings are often too short, BIG IDEAs and ADARP are not).
+    When the ramp starts before the pre-level, the pre-level sits on the foot of the ramp: the cell
+    is scored with the usual slow-rise mark and reported on its own line as "longer than the rule's
+    window".
+    """
+    g = grid or R5_GRID
+    pre = int(round(cfg.shape.pre_len_s / 60.0))
+    gap_max = int(round(max(g["gaps_s"]) / 60.0))
+    rng = np.random.default_rng(seed)
+    cells: dict = {}
+    for name, rows in people.items():
+        stretches: dict = {}
+        for held in g["held_min"]:
+            for amp in g["amps_bpm"]:
+                for reach in g["reach70_min"]:
+                    ramp = int(math.ceil(reach / 0.7))
+                    need = max(pre + gap_max + held + 2, int(g.get("quiet_before_ramp_min", 10)) + ramp + held)
+                    if need not in stretches:
+                        stretches[need] = quiet_stretches(rows, need)
+                    runs = stretches[need]
+                    if not runs:
+                        continue
+                    rest = _rest_of([x for r in runs for x in r])
+                    for _ in range(int(g["per_cell"])):
+                        run = runs[int(rng.integers(len(runs)))]
+                        i0 = int(rng.integers(0, len(run) - need + 1))
+                        rows_m = inject_rise(run[i0:i0 + need], 0.0, ramp, amp, held, 0)
+                        t1 = rows_m[-1].t
+                        for gap in g["gaps_s"]:
+                            sc = replace(cfg.shape, pre_gap_s=float(gap), rise_slope=True)
+                            v = rise_slope(rows_m, t1 - held * 60.0, t1, rest, floor, sc)
+                            c = cells.setdefault((float(gap), amp, reach, held), {"n": 0, "people": set(), "live": 0,
+                                                                                  "evening": 0, "read_fast": 0,
+                                                                                  "read_slow": 0, "plateau": 0,
+                                                                                  "slow_mark": 0, "ramp_min": ramp})
+                            c["n"] += 1
+                            c["people"].add(name)
+                            c["live"] += v.action == LIVE
+                            c["evening"] += v.action == EVENING
+                            c["read_fast"] += v.onset == FAST
+                            c["read_slow"] += v.onset == SLOW
+                            c["plateau"] += v.onset == PLATEAU
+                            # Team 3 R5 slow-rise mark: the evening list, or a live offer only with the margin
+                            margin = amp >= floor + sc.slow_extra_bpm
+                            c["slow_mark"] += v.action == EVENING or (v.action == LIVE and margin)
+    out = []
+    for (gap, amp, reach, held), c in sorted(cells.items()):
+        n = c["n"]
+        out.append({"gap_s": gap, "amp_bpm": amp, "reach70_min": reach, "held_min": held, "n": n,
+                    "people": len(c["people"]), "judged": n >= g["min_per_cell"] and len(c["people"]) >= g["min_people"],
+                    "fast_spec": reach <= g["fast_reach_max_min"], "ramp_min": c["ramp_min"],
+                    "longer_than_window": c["ramp_min"] > pre + gap / 60.0,
+                    **{f"{k}_share": c[k] / n for k in ("live", "evening", "read_fast", "read_slow", "plateau",
+                                                        "slow_mark")}})
+    fast = [c for c in out if c["fast_spec"] and c["gap_s"] == float(cfg.shape.pre_gap_s)]
+    fast_judged = [c for c in fast if c["judged"]]
+    n_f = sum(c["n"] for c in fast_judged)
+    kept = None if not n_f else sum(c["live_share"] * c["n"] for c in fast_judged) / n_f
+    slow = [c for c in out if not c["fast_spec"] and c["judged"]]
+
+    def slow_line(cs):
+        n = sum(c["n"] for c in cs)
+        return {"cells": len(cs), "n": n, "slow_mark_share": None if not n else
+                sum(c["slow_mark_share"] * c["n"] for c in cs) / n}
+    slow_report = {"within_window": slow_line([c for c in slow if not c["longer_than_window"]]),
+                   "longer_than_the_rules_window": slow_line([c for c in slow if c["longer_than_window"]])}
+    return {"cells": out, "people": len(people), "slow_rises": slow_report, "fast_kept": kept, "fast_keep_limit": g["fast_keep"],
+            "fast_cells_judged": len(fast_judged), "fast_cells": len(fast),
+            "judged": bool(fast) and len(fast_judged) == len(fast),
+            "pass": None if not fast or len(fast_judged) < len(fast) or kept is None else kept >= g["fast_keep"]}
+
+
+def r5b_step(people: dict, cfg: Config, floor: float, spec: dict | None = None, seed: int = 0) -> dict:
+    """Team 3 M9 (R5b): heart rate steps up 2 to 3 h before the held window and stays up. The rise over
+    the pre-level is then small, so the moment must go to the evening list (drift guard or plateau),
+    never a live offer. Also checked: a drift window with under 60 good minutes never blocks by itself."""
+    s = spec or R5B
+    sc = replace(cfg.shape, rise_slope=True)
+    held = int(s["held_min"])
+    rng = np.random.default_rng(seed)
+    res = {"n": 0, "people": 0, "evening": 0, "live": 0, "by_drift_guard": 0, "by_plateau": 0,
+           "thin_guard_n": 0, "thin_guard_blocked": 0}
+    for name, rows in people.items():
+        need = max(s["step_before_min"]) + held + 2
+        runs = quiet_stretches(rows, need)
+        if not runs:
+            continue
+        res["people"] += 1
+        rest = _rest_of([x for r in runs for x in r])
+        for _ in range(int(s["per_person"])):
+            run = runs[int(rng.integers(len(runs)))]
+            i0 = int(rng.integers(0, len(run) - need + 1))
+            quiet = run[i0:i0 + need]
+            before = int(rng.integers(min(s["step_before_min"]), max(s["step_before_min"]) + 1))
+            amp = float(rng.uniform(min(s["step_bpm"]), max(s["step_bpm"])))
+            k = need - before
+            rows_m = [Minute(60.0 * (i + 1), None if x is None else x + (amp if i >= k else 0.0), True)
+                      for i, x in enumerate(quiet)]
+            t1 = rows_m[-1].t
+            v = rise_slope(rows_m, t1 - held * 60.0, t1, rest, floor, sc)
+            res["n"] += 1
+            res["evening"] += v.action == EVENING
+            res["live"] += v.action == LIVE
+            res["by_drift_guard"] += bool(getattr(v, "drift_held", False))
+            res["by_plateau"] += v.onset == PLATEAU
+            # thin guard: blank the drift window to under the minimum good minutes
+            pre_t0 = t1 - held * 60.0 - sc.pre_gap_s - sc.pre_len_s
+            keep_n = max(0, int(sc.drift_min_good_minutes) - 1)
+            drift_idx = [i for i, m in enumerate(rows_m) if pre_t0 - sc.drift_s < m.t <= pre_t0]
+            thin = list(rows_m)
+            for i in drift_idx[:max(0, len(drift_idx) - keep_n)]:
+                thin[i] = Minute(thin[i].t, None, True)
+            v2 = rise_slope(thin, t1 - held * 60.0, t1, rest, floor, sc)
+            res["thin_guard_n"] += 1
+            res["thin_guard_blocked"] += bool(getattr(v2, "drift_held", False))
+    n = res["n"]
+    res["evening_share"] = None if not n else res["evening"] / n
+    res["pass"] = None if not n else (res["live"] == 0 and res["thin_guard_blocked"] == 0)
+    return res
