@@ -215,6 +215,15 @@ def test_rise_grid_keeps_fast_rises_at_the_spec_limit_and_not_at_five_minutes():
     assert res["judged"] and res["pass"] is True and res["fast_kept"] >= 0.9
     cell = next(c for c in res["cells"] if c["reach70_min"] == 40 and c["gap_s"] == 2400.0)
     assert cell["read_slow_share"] == 1.0                # a 40-min climb is read as slow
+    # Team 3 15.9: the ramp is never cut; it is longer than the rule's window and reported on its own line
+    assert cell["ramp_min"] == 58 and cell["longer_than_window"] is True
+    assert [c["reach70_min"] for c in res["cells"] if c["gap_s"] == 2400.0 and c["longer_than_window"]
+            and c["amp_bpm"] == 20.0 and c["held_min"] == 5] == [40]
+    line = res["slow_rises"]["longer_than_the_rules_window"]
+    assert line["n"] > 0 and line["slow_mark_share"] is not None
+    # a 70-min stretch is too short for the whole 58-min ramp, so those cells are left out rather than cut
+    short = r5_grid({f"P{i}": quiet_rows(70) for i in range(10)}, cfg, 12.0, g)
+    assert not [c for c in short["cells"] if c["reach70_min"] == 40]
     five = round1.with_overrides(cfg, {"shape.fast_rise_s": 300.0})
     # a 5-min limit reads the 10-min climbs as slow, and a +12 bpm slow rise misses the extra margin
     assert r5_grid(people, five, 12.0, g)["pass"] is False
@@ -271,3 +280,21 @@ def test_unjudged_fallback_keeps_spec_defaults_when_nothing_can_be_judged(tmp_pa
     assert res["choice"] == {"pulse_quality.minute_min_pass": 5, "shape.eda_mode": "off",
                              "shape.fast_rise_s": 600.0, "shape.slow_extra_bpm": 5.0}
     assert "spec defaults" in res["fallback"]["group_a"]["why"] and "spec defaults" in res["fallback"]["group_b"]["why"]
+
+
+def test_both_presets_run_as_two_separate_runs_side_by_side(tmp_path):
+    import json
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import run_round1 as rr
+    assert rr._replace_opt(["plan", "--out", "x", "--stage", "tune"], "--out", "x/one_a_day") == \
+        ["plan", "--stage", "tune", "--out", "x/one_a_day"]
+    for name, mark in rr.PRESET_RUNS.items():
+        d = tmp_path / name
+        d.mkdir()
+        (d / "frozen.json").write_text(json.dumps({"config_hash": name[:6]}))
+    md = rr.side_by_side(tmp_path)
+    assert "R1 (daily run only)" in md and "judged on the daily run" in md and "judged on the weekly run" in md
+    assert "no recommendation" in md and md.count("not run") >= 2
+    assert rr.PRESET_RUNS == {"one_a_day": "R1", "one_a_week": "R2"}

@@ -25,8 +25,11 @@ add "stress_predict" if you have it. Nothing is uploaded.
 
 Options: --out DIR (default results/round1); --groups FILE (a JSON label-group mapping,
 default Team 3 15.7's); --limits FILE (JSON fail marks, default round1.ROUND1_LIMITS);
---preset one_a_day|one_a_week (a gate preset for every replay; pass the same one to both
-stages, or the test refuses the changed config); --small-grid (one setting per knob, to check the pipeline end to end quickly);
+--preset both|one_a_day|one_a_week (default both, Team 3 15.9: the daily and weekly gate
+presets run as two separate runs, each with its own tuning, frozen settings and results, in
+DIR/one_a_day and DIR/one_a_week; R1 is judged on the daily run, R2 on the weekly run, and
+the rest is reported for both side by side in DIR/summary.md, with no pick between them;
+pass one name to rerun that run alone); --small-grid (one setting per knob, to check the pipeline end to end quickly);
 --allow-unjudged-r3 (if R3 is too few to judge on the tuning people, Team 3 15.8's
 procedure: two-signal settings chosen on R3 without the slope rule, slope settings on the
 injected-rise grid, spec defaults where neither can be judged; R3 is then reported not
@@ -102,6 +105,101 @@ def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict |
     return "\n".join(L) + "\n"
 
 
+PRESET_RUNS = {"one_a_day": "R1", "one_a_week": "R2"}   # Team 3 15.9 and 14.4: which run judges which mark
+
+
+def _replace_opt(args: list, opt: str, value: str) -> list:
+    out, skip = [], False
+    for i, x in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if x == opt:
+            skip = True
+            continue
+        if x.startswith(opt + "="):
+            continue
+        out.append(x)
+    return out + [opt, value]
+
+
+def _cell(j: dict | None, mark: str) -> str:
+    if not j:
+        return "not run"
+    v = j.get(mark) or {}
+    if mark == "R3":
+        if v.get("status"):
+            return "not judged"
+        return "too few to judge" if v.get("too_few_to_judge") else f"{v['kept_share']:.0%}"
+    if mark == "R4":
+        return "too few to judge" if v.get("too_few_to_judge") else f"{v['removed']:.0%}"
+    if mark == "R6":
+        return "pass" if v.get("pass") else "FAIL"
+    if mark == "R7":
+        return "no ECG" if v.get("share_off") is None else f"{v['share_off']:.1%} ({'pass' if v['pass'] else 'FAIL'})"
+    if mark == "offers":
+        return str(j["offer_budget"]["counted"])
+    return "?"
+
+
+def _r12(test: dict | None, mark: str) -> str:
+    """R1 from the daily run's long-wear shape round, R2 from the weekly run's."""
+    if not test:
+        return "not run"
+    parts = []
+    for ds, res in test.get("shape_round_long_wear", {}).items():
+        if ds == "report_only":
+            continue
+        for r in res:
+            v = r.get(mark)
+            if v:
+                extra = "" if mark == "R1" or v.get("enough_hours") else f", {v['waking_hours']} of {v['full_pass_needs_hours']} h"
+                parts.append(f"{ds}: {v['openings_outside_stress']} outside stress ({'pass' if v['pass'] else 'FAIL'}{extra})")
+    return "; ".join(parts) or "no long-wear recordings"
+
+
+def side_by_side(out: Path) -> str:
+    """Team 3 15.9: both runs side by side, R1 on the daily run and R2 on the weekly run, no recommendation."""
+    runs = {}
+    for name in PRESET_RUNS:
+        d = out / name
+        runs[name] = {k: json.loads((d / f).read_text()) if (d / f).exists() else None
+                      for k, f in (("test", "test.json"), ("frozen", "frozen.json"))}
+    L = ["# Test round 1: daily and weekly runs", "", f"Model {__version__}.", "",
+         "Two separate runs, each with its own tuning, frozen settings and results (Team 3 15.9). "
+         "R1 is judged on the daily run and R2 on the weekly run; everything else is shown for both. "
+         "Which of the two to use is bennu's choice, so this page makes no recommendation.", "",
+         "| | " + " | ".join(GATE_PRESETS[n]["label"] for n in PRESET_RUNS) + " |",
+         "|---|" + "---|" * len(PRESET_RUNS)]
+    row = lambda label, f: L.append(f"| {label} | " + " | ".join(f(n, runs[n]) for n in PRESET_RUNS) + " |")
+    row("frozen config", lambda n, r: r["frozen"]["config_hash"] if r["frozen"] else "not frozen")
+    row("R1 (daily run only)", lambda n, r: _r12(r["test"], "R1") if PRESET_RUNS[n] == "R1" else "judged on the daily run")
+    row("R2 (weekly run only)", lambda n, r: _r12(r["test"], "R2") if PRESET_RUNS[n] == "R2" else "judged on the weekly run")
+    for label, mark in (("R3 stress openings kept", "R3"), ("R4 look-alikes removed", "R4"), ("R6 safety", "R6"),
+                        ("R7 off share", "R7"), ("offers counted", "offers")):
+        row(label, lambda n, r, m=mark: _cell(r["test"] and r["test"]["all"], m))
+
+    def rises(n, r, k):
+        t = r["test"]
+        if not t:
+            return "not run"
+        m = t["rise_checks"][k]
+        return "not judged" if m["pass"] is None else ("pass" if m["pass"] else "FAIL")
+    row("M8 injected rises", lambda n, r: rises(n, r, "M8_rise_grid"))
+    row("M9 step check", lambda n, r: rises(n, r, "M9_R5b_step"))
+
+    def longer(n, r):
+        t = r["test"]
+        if not t:
+            return "not run"
+        v = t["rise_checks"]["M8_rise_grid"].get("slow_rises", {}).get("longer_than_the_rules_window", {})
+        return "none judged" if not v.get("n") else f"{v['slow_mark_share']:.0%} slow-rise mark ({v['n']} rises)"
+    row("climbs longer than the rule's window", longer)
+    row("round complete (M9 judged)", lambda n, r: "not run" if not r["test"] else ("yes" if r["test"]["round_complete"] else "no"))
+    L += ["", "Each run's own summary is in its folder. A pass means ready for the pilot, not that the device detects panic."]
+    return "\n".join(L) + "\n"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("plan", type=Path)
@@ -112,11 +210,22 @@ def main(argv=None) -> int:
     ap.add_argument("--limits", type=Path)
     ap.add_argument("--small-grid", action="store_true")
     ap.add_argument("--retest", action="store_true")
-    ap.add_argument("--preset", choices=sorted(GATE_PRESETS),
-                    help="gate preset for every replay (default: none, the model's own defaults, gate floor 0 bpm)")
+    ap.add_argument("--preset", choices=["both"] + sorted(GATE_PRESETS), default="both",
+                    help="gate preset run (default both: daily and weekly as two separate runs, Team 3 15.9)")
     ap.add_argument("--allow-unjudged-r3", action="store_true",
                     help="if R3 is too few to judge on the tuning people, use Team 3 15.8's procedure (recorded)")
     a = ap.parse_args(argv)
+    if a.preset == "both" and a.stage:
+        codes = []
+        for name in PRESET_RUNS:
+            print(f"== {name} run ({GATE_PRESETS[name]['label']})", flush=True)
+            sub = list(argv if argv is not None else sys.argv[1:])
+            sub = _replace_opt(_replace_opt(sub, "--preset", name), "--out", str(a.out / name))
+            codes.append(main(sub))
+        a.out.mkdir(parents=True, exist_ok=True)
+        (a.out / "summary.md").write_text(side_by_side(a.out))
+        print(f"side-by-side summary written to {a.out / 'summary.md'}")
+        return max(codes)
 
     plan = read_plan(a.plan)
     lim = json.loads(a.limits.read_text()) if a.limits else round1.ROUND1_LIMITS
@@ -147,7 +256,7 @@ def main(argv=None) -> int:
 
     (a.out / "split.json").write_text(json.dumps({"split": split, "seed": lim["split_seed"],
                                                   "wesad_anxiety": anxiety}, indent=2, default=str))
-    base = Config() if not a.preset else apply_preset(Config(), get_preset(a.preset))
+    base = Config() if a.preset == "both" else apply_preset(Config(), get_preset(a.preset))
     if a.stage == "tune":
         people = round1.pick(recs, split, "tune")
         t0 = time.time()
@@ -185,7 +294,8 @@ def main(argv=None) -> int:
         shape = {}
         for name, (item, rs) in _load(plan, TEST_B + REPORT_ONLY).items():
             if name in LONG_WEAR_SETS:
-                shape[name] = shape_round(rs, cfg, None, runner.DEFAULT_LIMITS)
+                # this run's own preset only: R1 is read from the daily run, R2 from the weekly run
+                shape[name] = shape_round(rs, cfg, {a.preset: get_preset(a.preset)}, runner.DEFAULT_LIMITS)
             if name not in REPORT_ONLY:
                 rows += round1.run_people(rs, cfg, groups, lim, anxiety, off_rows)
             else:
@@ -203,7 +313,7 @@ def main(argv=None) -> int:
             tune_j = round1.judge(best["people"], lim, veto, r3_not_judged=nj)
             test_j = round1.judge([r for r in rows if r["dataset"] in ("WESAD", "PPG-DaLiA")], lim, veto, r3_not_judged=nj)
             vs = round1.test_vs_tuning(test_j, tune_j, lim)
-        out = {"header": round1.header(cfg), "frozen": fz, "retest": bool(fz.get("tested_at")),
+        out = {"header": round1.header(cfg), "preset": a.preset, "judges": PRESET_RUNS.get(a.preset), "frozen": fz, "retest": bool(fz.get("tested_at")),
                "allow_unjudged_r3": nj, "by_dataset": test, "all": round1.judge(rows, lim, veto, r3_not_judged=nj),
                "test_vs_tuning": vs, "rise_checks": rises, "shape_round_long_wear": shape, "people": rows,
                "round_complete": rises["M9_R5b_step"]["pass"] is not None,

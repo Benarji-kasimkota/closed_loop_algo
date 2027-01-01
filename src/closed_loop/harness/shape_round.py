@@ -312,7 +312,7 @@ def shape_round(recordings: list[Recording], cfg: Config | None = None, presets:
 R5_GRID = {"_note": "Team 3 15.7 M8 (Jan 1): injected-rise grid, placeholders",
            "amps_bpm": [12.0, 20.0, 30.0], "reach70_min": [2, 5, 10, 20, 40], "held_min": [5, 8, 15],
            "per_cell": 20, "min_people": 10, "min_per_cell": 200, "gaps_s": [900.0, 2400.0],
-           "fast_reach_max_min": 10, "fast_keep": 0.9}
+           "fast_reach_max_min": 10, "fast_keep": 0.9, "quiet_before_ramp_min": 10}
 
 R5B = {"_note": "Team 3 15.7 M9 (Jan 1): a step 2 to 3 h before the held window goes to the evening list",
        "step_before_min": [120, 180], "step_bpm": [10.0, 20.0], "held_min": 10, "per_person": 20}
@@ -330,6 +330,13 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
     people: {name: replay rows with the rules off}. Every gap in ``gaps_s`` reads the same stretches,
     which are long enough for the longest gap (Team 3: a 40-min stretch for both gaps). A cell is
     judged only with at least ``min_per_cell`` injections from at least ``min_people`` people.
+
+    The ramp is never cut (Team 3 15.9): a stretch holds 10 quiet minutes, the whole ramp and the
+    held window, or the pre-level, the longest gap and the held window, whichever is longer (about
+    80 min for the 40-min climb; lab recordings are often too short, BIG IDEAs and ADARP are not).
+    When the ramp starts before the pre-level, the pre-level sits on the foot of the ramp: the cell
+    is scored with the usual slow-rise mark and reported on its own line as "longer than the rule's
+    window".
     """
     g = grid or R5_GRID
     pre = int(round(cfg.shape.pre_len_s / 60.0))
@@ -337,15 +344,18 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
     rng = np.random.default_rng(seed)
     cells: dict = {}
     for name, rows in people.items():
+        stretches: dict = {}
         for held in g["held_min"]:
-            need = pre + gap_max + held + 2
-            runs = quiet_stretches(rows, need)
-            if not runs:
-                continue
-            rest = _rest_of([x for r in runs for x in r])
             for amp in g["amps_bpm"]:
                 for reach in g["reach70_min"]:
-                    ramp = min(int(math.ceil(reach / 0.7)), need - held - 1)
+                    ramp = int(math.ceil(reach / 0.7))
+                    need = max(pre + gap_max + held + 2, int(g.get("quiet_before_ramp_min", 10)) + ramp + held)
+                    if need not in stretches:
+                        stretches[need] = quiet_stretches(rows, need)
+                    runs = stretches[need]
+                    if not runs:
+                        continue
+                    rest = _rest_of([x for r in runs for x in r])
                     for _ in range(int(g["per_cell"])):
                         run = runs[int(rng.integers(len(runs)))]
                         i0 = int(rng.integers(0, len(run) - need + 1))
@@ -356,7 +366,8 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
                             v = rise_slope(rows_m, t1 - held * 60.0, t1, rest, floor, sc)
                             c = cells.setdefault((float(gap), amp, reach, held), {"n": 0, "people": set(), "live": 0,
                                                                                   "evening": 0, "read_fast": 0,
-                                                                                  "read_slow": 0, "plateau": 0})
+                                                                                  "read_slow": 0, "plateau": 0,
+                                                                                  "slow_mark": 0, "ramp_min": ramp})
                             c["n"] += 1
                             c["people"].add(name)
                             c["live"] += v.action == LIVE
@@ -364,18 +375,31 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
                             c["read_fast"] += v.onset == FAST
                             c["read_slow"] += v.onset == SLOW
                             c["plateau"] += v.onset == PLATEAU
+                            # Team 3 R5 slow-rise mark: the evening list, or a live offer only with the margin
+                            margin = amp >= floor + sc.slow_extra_bpm
+                            c["slow_mark"] += v.action == EVENING or (v.action == LIVE and margin)
     out = []
     for (gap, amp, reach, held), c in sorted(cells.items()):
         n = c["n"]
         out.append({"gap_s": gap, "amp_bpm": amp, "reach70_min": reach, "held_min": held, "n": n,
                     "people": len(c["people"]), "judged": n >= g["min_per_cell"] and len(c["people"]) >= g["min_people"],
-                    "fast_spec": reach <= g["fast_reach_max_min"],
-                    **{f"{k}_share": c[k] / n for k in ("live", "evening", "read_fast", "read_slow", "plateau")}})
+                    "fast_spec": reach <= g["fast_reach_max_min"], "ramp_min": c["ramp_min"],
+                    "longer_than_window": c["ramp_min"] > pre + gap / 60.0,
+                    **{f"{k}_share": c[k] / n for k in ("live", "evening", "read_fast", "read_slow", "plateau",
+                                                        "slow_mark")}})
     fast = [c for c in out if c["fast_spec"] and c["gap_s"] == float(cfg.shape.pre_gap_s)]
     fast_judged = [c for c in fast if c["judged"]]
     n_f = sum(c["n"] for c in fast_judged)
     kept = None if not n_f else sum(c["live_share"] * c["n"] for c in fast_judged) / n_f
-    return {"cells": out, "people": len(people), "fast_kept": kept, "fast_keep_limit": g["fast_keep"],
+    slow = [c for c in out if not c["fast_spec"] and c["judged"]]
+
+    def slow_line(cs):
+        n = sum(c["n"] for c in cs)
+        return {"cells": len(cs), "n": n, "slow_mark_share": None if not n else
+                sum(c["slow_mark_share"] * c["n"] for c in cs) / n}
+    slow_report = {"within_window": slow_line([c for c in slow if not c["longer_than_window"]]),
+                   "longer_than_the_rules_window": slow_line([c for c in slow if c["longer_than_window"]])}
+    return {"cells": out, "people": len(people), "slow_rises": slow_report, "fast_kept": kept, "fast_keep_limit": g["fast_keep"],
             "fast_cells_judged": len(fast_judged), "fast_cells": len(fast),
             "judged": bool(fast) and len(fast_judged) == len(fast),
             "pass": None if not fast or len(fast_judged) < len(fast) or kept is None else kept >= g["fast_keep"]}

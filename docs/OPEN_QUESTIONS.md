@@ -194,5 +194,5 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 ### For Team 3 (Algorithm)
 1. **R3 with too few stress tasks.** Answered by Team 3 (sec 15.8, Jan 1): `--allow-unjudged-r3` now follows their procedure (docs/TESTING.md).
 2. **M8 and M9.** Built: the injected-rise grid runs in tuning under the flag and again on the frozen settings; the step check runs on the frozen settings.
-3. Which gate preset should round 1 replay with? The default is the model's own settings, whose gate floor is 0 bpm, so any slow rise clears the extra margin and the slow-rise path is hardly tested. `--preset one_a_day` (12 bpm) or `one_a_week` (20 bpm) changes that.
-4. In the rise grid, a 40-minute climb needs a 58-minute ramp. The stretch holds the 10-minute pre-level, the 40-minute gap and the held window, so the ramp is cut to 51 minutes and starts inside the pre-level. Should those cells use a longer stretch?
+3. ~~Which gate preset should round 1 replay with?~~ Answered (Team 3 15.9, Jan 1): both, as two separate runs with their own tuning and frozen settings; R1 on the daily run, R2 on the weekly run, the rest side by side with no recommendation. Built.
+4. ~~Should the 40-minute climbs use a longer stretch?~~ Answered (Team 3 15.9, Jan 1): yes, the whole ramp, the held window and 10 quiet minutes before the ramp (about 80 minutes), never cut; scored with the usual slow-rise mark and reported as "longer than the rule's window". Built.
