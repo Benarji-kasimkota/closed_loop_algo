@@ -245,6 +245,23 @@ class EscalationConfig:
     settle_rule: str = "tap_then_trend"
     settle_trend_window_s: float = 300.0
     settle_max_slope_bpm_per_min: float = 0.0
+    # Phase B day 6 (Jan 1): Team 1's no-calm step with Team 3's amendments (Team 3 doc 15.7)
+    responsive_timeout_s: float = 60.0
+    movement_counts_as_response: bool = True
+    extra_rounds_max: int = 1
+    offer_crisis_line: bool = True
+    crisis_line: str = "988"
+    low_hr_bpm: float = 40.0
+    low_hr_below_rest_bpm: float = 20.0
+    low_hr_hold_s: float = 60.0
+    pulse_lost_good_before_s: float = 120.0
+    sudden_fall_bpm: float = 30.0
+    sudden_fall_window_s: float = 120.0
+    asleep_min_s: float = 300.0
+    recheck_s: float = 300.0
+    raised_above_rest_bpm: float = 10.0
+    easing_slope_bpm_per_min: float = 0.5
+    hr_state_window_s: float = 120.0
 
 
 @dataclass(frozen=True)
@@ -629,6 +646,22 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "escalation.settle_rule": ("needs-review", "Team 1, Phase B day 3 (Dec 29): settled check = the person's tap first, then heart rate trending toward their baseline; heart rate need not be back within 10 min"),
     "escalation.settle_trend_window_s": ("needs-review", "Developer guess: the trend is the slope of heart rate over the last 5 minutes"),
     "escalation.settle_max_slope_bpm_per_min": ("needs-review", "Developer guess: flat or falling counts as trending toward baseline"),
+    "escalation.responsive_timeout_s": ("needs-review", "Team 1, Phase B day 6 (Jan 1), no-calm step: wait for each responsiveness try; the second try is one stronger vibration with sound (Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2)); placeholder"),
+    "escalation.movement_counts_as_response": ("needs-review", "Team 1, Phase B day 6 (Jan 1), no-calm step and Team 3 R6: any tap or purposeful movement is a response and cancels the countdown"),
+    "escalation.extra_rounds_max": ("needs-review", "Team 1, Phase B day 6 (Jan 1), no-calm step: at most one extra breathing round on the not-yet path"),
+    "escalation.offer_crisis_line": ("needs-review", "Team 1, Phase B day 6 (Jan 1), no-calm step: optional 'talk to someone now (call or text 988)' screen; US only, a clinician should confirm"),
+    "escalation.crisis_line": ("needs-review", "Team 1, Phase B day 6 (Jan 1), no-calm step: US 988 Suicide and Crisis Lifeline (call or text); other countries need their own number"),
+    "escalation.low_hr_bpm": ("needs-review", "Team 1, Phase B day 6 (Jan 1), no-calm step: low hard sign, under about 40 bpm; a cardiologist sets the number"),
+    "escalation.low_hr_below_rest_bpm": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): and more than 20 bpm under the person's own time-of-day resting median"),
+    "escalation.low_hr_hold_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): low heart rate held at least 1 minute, both estimates agreeing, awake"),
+    "escalation.pulse_lost_good_before_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): a lost pulse counts only with a good signal just before the loss; developer guess for 'just before'"),
+    "escalation.sudden_fall_bpm": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): a fall of more than 30 bpm counts as a hard sign (a faint can look like easing)"),
+    "escalation.sudden_fall_window_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): within 2 minutes"),
+    "escalation.asleep_min_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): 'asleep' needs at least 5 minutes of sleep-like stillness"),
+    "escalation.recheck_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): with no answer and no hard sign, check again every 5 minutes; no call"),
+    "escalation.raised_above_rest_bpm": ("needs-review", "Developer guess: heart rate within 10 bpm of the person's resting level counts as easing for the contact rule"),
+    "escalation.hr_state_window_s": ("needs-review", "Developer guess: raised or easing is read from the median heart rate of the last 2 minutes, so one noisy window does not decide"),
+    "escalation.easing_slope_bpm_per_min": ("needs-review", "Developer guess: a fall faster than 0.5 bpm per minute over the trend window counts as easing"),
     "labels.evening_check": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): one daily prompt with a tap for each of the day's top unexplained surges; no vibration, not counted toward the false-alarm limit"),
     "labels.evening_hour": ("developer", "Developer guess: 8 PM local; Team 1 to set or let the wearer choose"),
     "labels.evening_top_n": ("needs-review", "Team 1, Phase B day 4 (Dec 30, proposed): the day's top 2 to 3 unexplained surges"),

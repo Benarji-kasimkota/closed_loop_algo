@@ -348,7 +348,7 @@ class ClosedLoop:
             merged = any(a.command == Command.PHONE_CHECK_IN and a.params.get("escalation") for a in acts + out)
             self._recovery_started(now, merged)
         if self.recovery is not None:
-            prompting = self.escalation.state.stage.value in ("check_in", "no_answer", "countdown")
+            prompting = self.escalation.prompting
             out += self.recovery.step(now, f, prompting, merged_prompt=getattr(self, "_recovery_merged", False))
             self._recovery_merged = False
             if self.recovery.done:
@@ -546,7 +546,21 @@ class ClosedLoop:
         return self.escalation.answer(better, now, f, self.baseline.median("hr", f) if f else None)
 
     def accept_second_session(self, now: float) -> Action:
+        st = self.escalation.state
+        if st.stage.value == "not_yet" and st.screen == "second_session":
+            self.escalation.offer_answer(True, now)
         return self.user_start_breathing(now)
+
+    def responded(self, now: float, how: str = "tap") -> list[Action]:
+        """Any tap (or a wrist turn) during the responsiveness check, no answer or the countdown
+        (Team 1, Jan 1). Leads to the not-yet screens."""
+        return self.escalation.responded(now, self._last_features, how=how)
+
+    def offer_answer(self, accepted: bool, now: float) -> list[Action]:
+        """The wearer's answer on the not-yet screen on show (extra round, contact, 988, call button)."""
+        if accepted and self.escalation.state.screen == "second_session":
+            return [self.accept_second_session(now)]
+        return self.escalation.offer_answer(accepted, now)
 
     def contact_requested(self, now: float) -> list[Action]:
         return self.escalation.contact_requested(now)

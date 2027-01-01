@@ -104,6 +104,9 @@ class UserProfile:
     confirmed_episodes: int = 0  # 0 means any HIGH episode may be a first-ever one
     panic_disorder_history: bool = False  # set at setup; changes pacer and Level 1 defaults (Team 3 6.5)
     trusted_contact_consented: bool = False  # the wearer named a contact and agreed to automatic messages
+    # Team 3 15.7 (Jan 1): with no answer while heart rate is easing or asleep, tell the contact only if the
+    # wearer chose that at setup. Never pre-ticked.
+    contact_if_no_answer_calm: bool = False
 
 
 class Command(str, Enum):
@@ -127,6 +130,9 @@ class Command(str, Enum):
     PHONE_SYMPTOM_QUESTION = "phone_symptom_question"
     STOP_COUNTDOWN = "stop_countdown"
     CALL_EMERGENCY = "call_emergency"
+    # Phase B day 6 (Team 1): optional "talk to someone now" screen on the not-yet path
+    OFFER_CRISIS_LINE = "offer_crisis_line"
+    OPEN_CRISIS_LINE = "open_crisis_line"
 
 
 @dataclass

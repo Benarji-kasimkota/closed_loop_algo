@@ -1,57 +1,67 @@
-"""The emergency step after a pacer session (Feasibility Report, proposed design).
+"""The emergency step after a pacer session (bennu, Dec 27; redesigned Phase B day 6, Jan 1).
 
 The PI asked on Dec 27 for a 9-1-1 step when the person does not relax after
 the haptic session, sending location, current heart rate and whether they are
-conscious. Team 3 designed it with Teams 1 and 2; this module codes that
-design. EVERY TIME AND NUMBER IS A PLACEHOLDER (config.EscalationConfig, all
-needs-review), and the automatic call is also a legal question, so it is OFF
-by default (escalation.auto_call = False).
+responding. EVERY TIME AND NUMBER IS A PLACEHOLDER (config.EscalationConfig,
+all needs-review) for a cardiologist to set, and the automatic call is also a
+legal question, so it is OFF by default (escalation.auto_call = False).
 
-  1. A pacer session ends (escalation.session_s) while arousal is still flagged.
-  2. Check-in: calm words, one large tap or a wrist turn, no fast vibration.
-     "Settled" = the person says yes AND heart rate has moved back toward their
-     own baseline. No answer counts as not settled. Heart rate alone never
-     decides, because about half of attacks bring no heart-rate rise.
-     Phase B day 3 (Team 1): the tap comes first, then heart rate must be
-     trending toward baseline (flat or falling over the last 5 minutes and no
-     higher than at the session start). It does not have to be back within 10
-     minutes (escalation.settle_rule "tap_then_trend"; v0.2's share-of-the-rise
-     rule is "fraction").
-  3. Answers "not better": offer a second session and a message to the trusted
-     contact, then show the call button. A person who can answer decides for
-     themselves; nothing is called automatically.
-  4. No answer to two prompts:
-       * no hard sign -> message the trusted contact (if they consented at
-         setup) and keep prompting;
-       * hard sign (>= 150 bpm at rest, or a lost pulse while the watch is on
-         the wrist) and about a minute without movement -> a loud 30 s
-         countdown with a cancel button.
-  5. Countdown ends:
-       * auto_call on  -> CALL_EMERGENCY, and message the trusted contact, with
-         location, current heart rate with its signal grade, and the words
-         "did not answer two prompts";
-       * auto_call off -> message the trusted contact and show a large call
-         button (the default until the legal question is answered; the parts
-         list notes that phone apps cannot place 9-1-1 calls by themselves).
+Day 6 design (Team 1's no-calm step with Team 3's amendments, final in Team 3
+doc section 15.7, agreed with Teams 1 and 2). Two checks are kept apart:
+
+  1. Settling check. When a session ends with arousal still flagged:
+     "Do you feel better now?" [Yes] [Not yet], waiting prompt_timeout_s.
+     "Yes" backed by heart rate trending toward baseline ends it. "Yes" without
+     that offers an optional second round and ends it; the Phase A time rules
+     keep running either way.
+  2. Not yet. One screen at a time: at most extra_rounds_max more breathing
+     rounds, the contact offer (if the wearer named one), an optional "talk to
+     someone now (call or text 988)" screen, then the 9-1-1 button "for a
+     medical emergency", which stays. Nothing is called automatically.
+  3. Responsiveness check. No answer to the settling check is not a "not yet":
+     "Tap anywhere, or turn your wrist, to let me know you're there." After
+     responsive_timeout_s one stronger try with sound, then no answer. Any tap
+     or purposeful movement is a response and leads to the not-yet screens,
+     during the countdown too (Team 3 R6).
+  4. No answer.
+       * A hard sign and about a minute with no movement: the countdown.
+       * No hard sign, heart rate still raised: the chosen contact is told
+         (location, heart rate, that the wearer did not respond).
+       * No hard sign, heart rate easing or asleep (at least asleep_min_s of
+         sleep-like stillness): the contact is told only if the wearer chose
+         that at setup (UserProfile.contact_if_no_answer_calm, never pre-ticked).
+         No call. It checks again every recheck_s.
+  5. Hard signs (placeholders for a cardiologist): heart rate at or above
+     hard_sign_hr_bpm at rest; under low_hr_bpm and more than
+     low_hr_below_rest_bpm under the person's own resting median for the time
+     of day, both estimates agreeing, held low_hr_hold_s, awake; a pulse lost
+     while on the wrist and still, with a good signal just before the loss; a
+     fall of more than sudden_fall_bpm within sudden_fall_window_s (a faint can
+     look like easing).
+  6. Countdown. "You haven't answered. Calling for help in {seconds} seconds.
+     Tap anywhere to cancel." One touch cancels and goes to the not-yet screens.
+  7. Countdown ends.
+       * auto_call off (default): message the contact with location, heart rate
+         with its grade and "did not answer two prompts", and show a large call
+         button (a variant when no contact was told);
+       * auto_call on: the call, with a recorded message that says the wearer
+         did not respond to two prompts and has not moved, heart rate and grade.
      Nothing ever says "unconscious": a watch cannot sense consciousness.
 
 Other rules:
   * Chest pain, breathing trouble or fainting keep their own path in safety.py,
     at any heart rate; this module never replaces it.
-  * Sleep: the check-in runs only while awake and while heart rate is still
-    high. A person who falls asleep after the pacer is not prompted.
-  * The call button is framed as for medical emergencies, shown only from step
-    3, and every press is logged for review (Team 1: a button pressed to feel
-    safe can keep the fear going).
+  * Every stage change, answer, screen, button press, contact message, countdown
+    start and cancel, and call is logged for review (state.log).
 """
 
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from enum import Enum
 
 import numpy as np
-from enum import Enum
 
 from .config import EscalationConfig, SafetyConfig
 from .records import Action, Command, Features, MotionClass, UserProfile
@@ -60,26 +70,38 @@ from .records import Action, Command, Features, MotionClass, UserProfile
 class Stage(str, Enum):
     IDLE = "idle"
     WAIT_AWAKE = "wait_awake"
-    CHECK_IN = "check_in"
-    OFFERED = "offered"  # answered "not better": second session, contact, call button
+    CHECK_IN = "check_in"  # the settling check: "Do you feel better now?"
+    NOT_YET = "not_yet"  # one screen at a time: extra round, contact, 988, call button
+    RESPONSIVE_CHECK = "responsive_check"  # "Tap anywhere ... to let me know you're there"
     NO_ANSWER = "no_answer"
     COUNTDOWN = "countdown"
-    ENDED = "ended"  # countdown ran out; waits for any answer
+    ENDED = "ended"  # the countdown ran out; any response still leads to the not-yet screens
+    OFFERED = "not_yet"  # day 5 name (alias of NOT_YET)
 
 
 DID_NOT_ANSWER = "did not answer two prompts"
+PROMPTING_STAGES = ("check_in", "responsive_check", "no_answer", "countdown")
+RESPONSE_STAGES = ("check_in", "responsive_check", "no_answer", "countdown", "ended")
 
 
 @dataclass
 class EscalationState:
     stage: Stage = Stage.IDLE
     hr_at_session_start: float | None = None
-    prompts_sent: int = 0
+    prompts_sent: int = 0  # responsiveness tries in this run
     last_prompt_t: float | None = None
     contact_messaged: bool = False
     countdown_started: float | None = None
     last_moved_t: float = float("-inf")
     call_button_shown: bool = False
+    screens: list = field(default_factory=list)  # not-yet screens still to show
+    screen: str | None = None  # the screen on show
+    extra_rounds: int = 0
+    asleep_since: float | None = None
+    low_since: float | None = None
+    lost_since: float | None = None
+    last_good_t: float | None = None
+    last_recheck_t: float | None = None
     log: list = field(default_factory=list)  # (t, event, details) for review
     hr_hist: deque = field(default_factory=lambda: deque(maxlen=720))  # (t, hr) from usable windows
 
@@ -95,37 +117,94 @@ class Escalation:
     def _log(self, now: float, event: str, **details) -> None:
         self.state.log.append((now, event, details))
 
+    def _to(self, now: float, stage: Stage, why: str) -> None:
+        if self.state.stage != stage:
+            self._log(now, "stage", frm=self.state.stage.value, to=stage.value, why=why)
+        self.state.stage = stage
+
     @property
     def active(self) -> bool:
-        return self.state.stage not in (Stage.IDLE,)
+        return self.state.stage != Stage.IDLE
+
+    @property
+    def prompting(self) -> bool:
+        return self.state.stage.value in PROMPTING_STAGES
 
     def _rate(self, f: Features | None) -> float | None:
         if f is None:
             return None
         return f.safety_hr if f.safety_hr is not None else (f.hr if f.hr_ok else None)
 
-    def _payload(self, f: Features | None) -> dict:
+    def _payload(self, f: Features | None, responded: bool = False) -> dict:
         r = self._rate(f)
         return {"location": "attached_by_phone", "hr": None if r is None else round(r),
-                "hr_grade": f.signal_grade if f is not None else "unknown", "note": DID_NOT_ANSWER}
+                "hr_grade": f.signal_grade if f is not None else "unknown", "note": DID_NOT_ANSWER,
+                "responded": responded}
 
-    def _prompt(self, now: float) -> Action:
+    def _settling_prompt(self, now: float) -> Action:
+        self.state.last_prompt_t = now
+        self._log(now, "prompt", kind="settling")
+        return Action(Command.PHONE_CHECK_IN, {"message_id": "pacer_check_in", "options": ["yes", "not_yet"],
+                                               "input": "one_large_tap_or_wrist_turn", "haptic": "slow",
+                                               "escalation": True})
+
+    def _responsive_prompt(self, now: float) -> Action:
         st = self.state
         st.prompts_sent += 1
         st.last_prompt_t = now
-        mid = "pacer_check_in" if st.prompts_sent == 1 else "pacer_check_in_again"
-        self._log(now, "prompt", n=st.prompts_sent)
-        return Action(Command.PHONE_CHECK_IN, {"message_id": mid, "options": ["better", "not_better"],
-                                               "input": "one_large_tap_or_wrist_turn", "haptic": "slow", "escalation": True})
+        stronger = st.prompts_sent >= 2
+        self._log(now, "prompt", kind="responsive", n=st.prompts_sent)
+        return Action(Command.PHONE_CHECK_IN, {
+            "message_id": "responsive_check_again" if stronger else "responsive_check",
+            "options": ["any_tap"], "input": "any_tap_or_wrist_turn",
+            "haptic": "strong" if stronger else "slow", "sound": stronger, "escalation": True})
 
-    def hard_sign(self, f: Features) -> bool:
+    # ---- tracking and hard signs ---------------------------------------------
+    def _track(self, now: float, f: Features, hr_baseline: float | None) -> None:
+        st, c = self.state, self.cfg
         if f.motion != MotionClass.STILL:
-            return False
+            st.last_moved_t = now
         r = self._rate(f)
-        if r is not None and r >= self.cfg.hard_sign_hr_bpm:
-            return True
+        if r is not None and f.signal_grade != "poor":
+            st.hr_hist.append((now, r))
+        if r is not None and f.signal_grade == "good":
+            st.last_good_t = now
         lost = f.on_wrist is True and f.safety_hr is None and f.n_beats < self.safety.safety_hr_min_beats
-        return bool(lost)
+        if lost:
+            if st.lost_since is None:
+                st.lost_since = now
+        else:
+            st.lost_since = None
+        low = (r is not None and not f.asleep and hr_baseline is not None and r < c.low_hr_bpm
+               and r < hr_baseline - c.low_hr_below_rest_bpm and f.minute_agrees is True)
+        st.low_since = (now if st.low_since is None else st.low_since) if low else None
+        sleepy = bool(f.asleep) and f.motion == MotionClass.STILL
+        st.asleep_since = (now if st.asleep_since is None else st.asleep_since) if sleepy else None
+
+    def sudden_fall(self, now: float) -> bool:
+        """Heart rate fell more than sudden_fall_bpm within sudden_fall_window_s (Team 3 15.7)."""
+        pts = [(t, h) for t, h in self.state.hr_hist if now - self.cfg.sudden_fall_window_s <= t <= now]
+        if len(pts) < 2:
+            return False
+        return max(h for _, h in pts) - pts[-1][1] > self.cfg.sudden_fall_bpm
+
+    def hard_sign(self, f: Features, now: float | None = None) -> str | None:
+        """The hard sign seen now ("hr_high", "hr_low", "pulse_lost", "sudden_fall"), or None. At rest only."""
+        if f.motion != MotionClass.STILL:
+            return None
+        now = f.t_end if now is None else now
+        st, c = self.state, self.cfg
+        r = self._rate(f)
+        if r is not None and r >= c.hard_sign_hr_bpm:
+            return "hr_high"
+        if st.low_since is not None and now - st.low_since >= c.low_hr_hold_s:
+            return "hr_low"
+        if st.lost_since is not None and st.last_good_t is not None and \
+                st.lost_since - st.last_good_t <= c.pulse_lost_good_before_s:
+            return "pulse_lost"
+        if self.sudden_fall(now):
+            return "sudden_fall"
+        return None
 
     def hr_slope(self, now: float) -> float | None:
         """Heart-rate slope over the last settle_trend_window_s, in bpm per minute (None with < 3 points)."""
@@ -137,7 +216,7 @@ class Escalation:
         return float(np.polyfit(tt - tt[0], [h for _, h in pts], 1)[0])
 
     def settled(self, f: Features | None, hr_baseline: float | None) -> bool:
-        """Is heart rate backing the wearer's "better" tap? (The tap itself is checked by the caller.)
+        """Is heart rate backing the wearer's "yes"? (The tap itself is checked by the caller.)
 
         tap_then_trend (Team 1 day 3): heart rate no higher than at the session start and, where a
         trend can be read, flat or falling. fraction (v0.2): a share of the rise must be gone.
@@ -157,132 +236,259 @@ class Escalation:
             return r <= start
         return (start - r) >= self.cfg.settle_toward_baseline_frac * rise
 
-    # ---- entry points ------------------------------------------------------
+    def hr_state(self, f: Features | None, hr_baseline: float | None, now: float) -> str:
+        """"asleep", "easing" or "raised" (Team 3 15.7). Unknown heart rate counts as raised."""
+        st, c = self.state, self.cfg
+        if st.asleep_since is not None and now - st.asleep_since >= c.asleep_min_s:
+            return "asleep"
+        recent = [h for t, h in st.hr_hist if now - c.hr_state_window_s <= t <= now]
+        r = float(np.median(recent)) if recent else self._rate(f)  # a median, so one noisy window does not flip it
+        if r is None:
+            return "raised"
+        if hr_baseline is not None and r <= hr_baseline + c.raised_above_rest_bpm:
+            return "easing"
+        slope = self.hr_slope(now)
+        if slope is not None and slope < -c.easing_slope_bpm_per_min:
+            return "easing"
+        return "raised"
+
+    # ---- entry points --------------------------------------------------------
     def start_session(self, now: float, f: Features | None) -> None:
         """Called when a pacer session starts (automatic or by the wearer)."""
-        if self.state.stage in (Stage.IDLE, Stage.OFFERED):
+        if self.state.stage in (Stage.IDLE, Stage.NOT_YET):
             self.state.hr_at_session_start = self._rate(f)
             self._log(now, "session_start", hr=self.state.hr_at_session_start)
 
     def session_ended(self, now: float, f: Features | None, hr_baseline: float | None) -> list[Action]:
         """A pacer session reached its length while arousal is still flagged."""
         st = self.state
-        if st.stage in (Stage.NO_ANSWER, Stage.COUNTDOWN, Stage.ENDED):
+        if st.stage.value in ("responsive_check", "no_answer", "countdown", "ended"):
             return []
         st.prompts_sent = 0
         if f is not None and f.asleep and self.cfg.check_in_only_awake:
-            st.stage = Stage.WAIT_AWAKE
-            self._log(now, "asleep_after_session")
+            self._to(now, Stage.WAIT_AWAKE, "asleep after the session")
             return []
-        st.stage = Stage.CHECK_IN
-        return [self._prompt(now)]
+        self._to(now, Stage.CHECK_IN, "session ended, arousal still flagged")
+        return [self._settling_prompt(now)]
 
     def answer(self, better: bool, now: float, f: Features | None, hr_baseline: float | None) -> list[Action]:
+        """The settling check: Yes (better) or Not yet."""
         st = self.state
         out: list[Action] = []
         if st.stage == Stage.COUNTDOWN:
-            out += self.cancel_countdown(now)
+            out += self.cancel_countdown(now, go_on=False)
         self._log(now, "answer", better=better)
         st.prompts_sent = 0
         if better and self.settled(f, hr_baseline):
             self._log(now, "settled")
-            self.reset()
+            self.reset(now)
             return out
         if better:
-            # Says better but heart rate has not come back: no pressure, the safety rules keep running.
+            # Says better but heart rate has not come back: no pressure; the safety rules keep running.
+            self._log(now, "screen", screen="second_session", optional=True)
             out.append(Action(Command.OFFER_SECOND_SESSION, {"message_id": "second_session_offer", "optional": True}))
-            self.reset()
+            self.reset(now)
             return out
-        st.stage = Stage.OFFERED
-        out.append(Action(Command.OFFER_SECOND_SESSION, {"message_id": "second_session_offer"}))
-        if self.profile.trusted_contact_consented:
-            out.append(Action(Command.OFFER_CONTACT_MESSAGE, {"message_id": "contact_offer"}))
-        out.append(self._show_call_button(now))
-        return out
+        return out + self._not_yet(now)
+
+    def responded(self, now: float, f: Features | None = None, how: str = "tap") -> list[Action]:
+        """Any tap, or purposeful movement, from the settling check on: a response.
+
+        It leads to the not-yet screens, and during the countdown it cancels it (Team 1, Team 3 R6).
+        """
+        st = self.state
+        if st.stage.value not in RESPONSE_STAGES:
+            return []
+        self._log(now, "responded", how=how, stage=st.stage.value)
+        out: list[Action] = []
+        if st.stage == Stage.COUNTDOWN:
+            out += self.cancel_countdown(now, go_on=False)
+        st.prompts_sent = 0
+        return out + self._not_yet(now)
+
+    def _not_yet(self, now: float) -> list[Action]:
+        st, c = self.state, self.cfg
+        self._to(now, Stage.NOT_YET, "not yet, or a response")
+        screens = []
+        if st.extra_rounds < c.extra_rounds_max:
+            screens.append("second_session")
+        if self.profile.trusted_contact_consented and not st.contact_messaged:
+            screens.append("contact")
+        if c.offer_crisis_line:
+            screens.append("crisis_line")
+        screens.append("call_button")
+        st.screens = screens
+        return self._next_screen(now)
+
+    def _next_screen(self, now: float) -> list[Action]:
+        st = self.state
+        if not st.screens:
+            st.screen = None
+            return []
+        st.screen = st.screens.pop(0)
+        self._log(now, "screen", screen=st.screen)
+        if st.screen == "second_session":
+            return [Action(Command.OFFER_SECOND_SESSION, {"message_id": "second_session_offer", "screen": True})]
+        if st.screen == "contact":
+            return [Action(Command.OFFER_CONTACT_MESSAGE, {"message_id": "contact_offer", "screen": True})]
+        if st.screen == "crisis_line":
+            return [Action(Command.OFFER_CRISIS_LINE, {"message_id": "crisis_line_offer", "number": self.cfg.crisis_line,
+                                                       "call_or_text": True, "screen": True})]
+        return [self._show_call_button(now)]
+
+    def offer_answer(self, accepted: bool, now: float) -> list[Action]:
+        """The wearer's answer on the not-yet screen on show.
+
+        Yes to another round: the caller starts it (pipeline.accept_second_session) and its end runs the
+        settling check again. The call button stays once shown; a press goes through call_button_pressed.
+        """
+        st = self.state
+        if st.stage != Stage.NOT_YET or st.screen is None:
+            return []
+        screen = st.screen
+        self._log(now, "screen_answer", screen=screen, accepted=accepted)
+        out: list[Action] = []
+        if accepted and screen == "second_session":
+            st.extra_rounds += 1
+            st.screen, st.screens = None, []
+            self._to(now, Stage.IDLE, "another round of breathing")
+            return out
+        if accepted and screen == "contact":
+            out += self.contact_requested(now)
+        if accepted and screen == "crisis_line":
+            self._log(now, "crisis_line_opened")
+            out.append(Action(Command.OPEN_CRISIS_LINE, {"number": self.cfg.crisis_line, "by_wearer": True}))
+        if screen == "call_button":
+            return out
+        return out + self._next_screen(now)
 
     def contact_requested(self, now: float) -> list[Action]:
         """The wearer tapped yes on the contact offer."""
         self._log(now, "contact_requested")
         if not self.profile.trusted_contact_consented:
             return []
-        return [Action(Command.MESSAGE_TRUSTED_CONTACT, {"message_id": "contact_wearer_asked", "location": "attached_by_phone"})]
+        self.state.contact_messaged = True
+        self._log(now, "contact_message", message_id="contact_wearer_asked")
+        return [Action(Command.MESSAGE_TRUSTED_CONTACT, {"message_id": "contact_wearer_asked",
+                                                         "location": "attached_by_phone"})]
 
     def call_button_pressed(self, now: float) -> list[Action]:
         """Every press is logged for review (Team 1). The phone dials with the person on the line."""
         self._log(now, "call_button_pressed")
         return [Action(Command.CALL_EMERGENCY, {"by_wearer": True})]
 
-    def cancel_countdown(self, now: float) -> list[Action]:
+    def cancel_countdown(self, now: float, go_on: bool = True) -> list[Action]:
+        """One touch cancels the countdown and goes to the not-yet screens."""
         st = self.state
         if st.stage != Stage.COUNTDOWN:
             return []
         self._log(now, "countdown_cancelled")
-        st.stage = Stage.CHECK_IN
         st.countdown_started = None
         st.prompts_sent = 0
-        return [Action(Command.STOP_COUNTDOWN, {"message_id": "countdown_cancelled"})]
+        out = [Action(Command.STOP_COUNTDOWN, {"message_id": "countdown_cancelled"})]
+        if go_on:
+            out += self._not_yet(now)
+        return out
 
-    def reset(self) -> None:
-        log, hist = self.state.log, self.state.hr_hist
-        self.state = EscalationState(log=log, hr_hist=hist)
+    def reset(self, now: float | None = None) -> None:
+        old = self.state
+        if now is not None and old.stage != Stage.IDLE:
+            self._log(now, "stage", frm=old.stage.value, to="idle", why="ended")
+        self.state = EscalationState(log=old.log, hr_hist=old.hr_hist, last_good_t=old.last_good_t,
+                                     last_moved_t=old.last_moved_t, extra_rounds=0)
 
     # ---- every window --------------------------------------------------------
     def tick(self, now: float, f: Features, hr_baseline: float | None, still_flagged: bool) -> list[Action]:
         c, st = self.cfg, self.state
-        if f.motion != MotionClass.STILL:
-            st.last_moved_t = now
-        r = self._rate(f)
-        if r is not None and f.signal_grade != "poor":
-            st.hr_hist.append((now, r))
+        self._track(now, f, hr_baseline)
         out: list[Action] = []
 
         if st.stage == Stage.WAIT_AWAKE:
             if not f.asleep:
                 if still_flagged and not self.settled(f, hr_baseline):
-                    st.stage = Stage.CHECK_IN
-                    out.append(self._prompt(now))
+                    self._to(now, Stage.CHECK_IN, "awake again, still flagged")
+                    out.append(self._settling_prompt(now))
                 else:
-                    self.reset()
+                    self.reset(now)
             return out
 
-        if st.stage in (Stage.CHECK_IN, Stage.NO_ANSWER) and f.asleep and c.check_in_only_awake:
-            # Fell asleep: stop prompting; the safety rules keep running.
-            st.stage = Stage.WAIT_AWAKE
-            self._log(now, "asleep_stop_prompting")
+        # purposeful movement is a response from the responsiveness check on (Team 1, Team 3 R6)
+        if c.movement_counts_as_response and f.motion != MotionClass.STILL and not f.asleep and \
+                st.stage.value in ("responsive_check", "no_answer", "countdown", "ended"):
+            return self.responded(now, f, how="movement")
+
+        if st.stage == Stage.CHECK_IN and f.asleep and c.check_in_only_awake:
+            self._to(now, Stage.WAIT_AWAKE, "fell asleep during the settling check")
             return out
 
-        if st.stage in (Stage.CHECK_IN, Stage.NO_ANSWER) and st.last_prompt_t is not None:
-            if now - st.last_prompt_t >= c.prompt_timeout_s:
-                if st.stage == Stage.CHECK_IN and st.prompts_sent >= c.prompts_before_no_answer:
-                    st.stage = Stage.NO_ANSWER
-                    self._log(now, "no_answer", prompts=st.prompts_sent)
-                    if c.message_contact_on_no_answer and self.profile.trusted_contact_consented and not st.contact_messaged:
-                        out.append(Action(Command.MESSAGE_TRUSTED_CONTACT, {"message_id": "contact_no_answer", **self._payload(f)}))
-                        st.contact_messaged = True
-                if st.stage in (Stage.CHECK_IN, Stage.NO_ANSWER):
-                    out.append(self._prompt(now))  # keep prompting
+        if st.stage == Stage.CHECK_IN and st.last_prompt_t is not None and now - st.last_prompt_t >= c.prompt_timeout_s:
+            # no answer to "Do you feel better now?" is not a "not yet": check they are there
+            self._to(now, Stage.RESPONSIVE_CHECK, "no answer to the settling check")
+            return [self._responsive_prompt(now)]
 
-        if st.stage == Stage.NO_ANSWER and self.hard_sign(f) and now - st.last_moved_t >= c.still_before_countdown_s:
-            st.stage = Stage.COUNTDOWN
-            st.countdown_started = now
-            self._log(now, "countdown_start", hr=self._rate(f), grade=f.signal_grade)
-            out.append(Action(Command.START_COUNTDOWN, {"message_id": "countdown", "seconds": c.countdown_s, "loud": True, "cancel_button": True}))
+        if st.stage == Stage.RESPONSIVE_CHECK and st.last_prompt_t is not None and \
+                now - st.last_prompt_t >= c.responsive_timeout_s:
+            if st.prompts_sent < c.prompts_before_no_answer:
+                return [self._responsive_prompt(now)]  # one stronger try, with sound
+            self._to(now, Stage.NO_ANSWER, f"no response to {st.prompts_sent} prompts")
+            st.last_recheck_t = now
+
+        if st.stage == Stage.NO_ANSWER:
+            sign = self.hard_sign(f, now)
+            if sign is not None and now - st.last_moved_t >= c.still_before_countdown_s:
+                st.countdown_started = now
+                self._to(now, Stage.COUNTDOWN, f"hard sign: {sign}")
+                will_tell = c.auto_call or self.profile.trusted_contact_consented
+                self._log(now, "countdown_start", hr=self._rate(f), grade=f.signal_grade, sign=sign)
+                out.append(Action(Command.START_COUNTDOWN, {
+                    "message_id": "countdown" if will_tell else "countdown_call_button", "seconds": c.countdown_s,
+                    "loud": True, "cancel": "any_tap", "sign": sign}))
+                return out
+            out += self._contact_on_no_answer(now, f, hr_baseline)
+            if st.last_recheck_t is not None and now - st.last_recheck_t >= c.recheck_s:
+                st.last_recheck_t = now
+                self._log(now, "recheck", hr_state=self.hr_state(f, hr_baseline, now))
+                if not f.asleep:
+                    st.prompts_sent = max(st.prompts_sent, c.prompts_before_no_answer - 1)
+                    out.append(self._responsive_prompt(now))
             return out
 
         if st.stage == Stage.COUNTDOWN and st.countdown_started is not None and now - st.countdown_started >= c.countdown_s:
-            st.stage = Stage.ENDED
+            self._to(now, Stage.ENDED, "countdown ran out")
             payload = self._payload(f)
-            if self.profile.trusted_contact_consented and (c.auto_call or not st.contact_messaged):
+            told = False
+            if self.profile.trusted_contact_consented:
                 mid = "contact_emergency_called" if c.auto_call else "contact_no_answer"
                 out.append(Action(Command.MESSAGE_TRUSTED_CONTACT, {"message_id": mid, **payload}))
-                st.contact_messaged = True
+                self._log(now, "contact_message", message_id=mid, **payload)
+                st.contact_messaged = told = True
             if c.auto_call:
                 self._log(now, "emergency_call", **payload)
-                out.append(Action(Command.CALL_EMERGENCY, {"by_wearer": False, **payload}))
+                out.append(Action(Command.CALL_EMERGENCY, {"by_wearer": False,
+                                                           "recording": "emergency_call_recording", **payload}))
             else:
-                self._log(now, "call_ready_no_auto_call", **payload)
-                out.append(Action(Command.SHOW_CALL_BUTTON, {"message_id": "emergency_call_ready", "loud": True}))
+                mid = "emergency_call_ready" if told else "emergency_call_ready_no_contact"
+                self._log(now, "call_ready_no_auto_call", message_id=mid, **payload)
+                st.call_button_shown = True
+                out.append(Action(Command.SHOW_CALL_BUTTON, {"message_id": mid, "loud": True}))
         return out
+
+    def _contact_on_no_answer(self, now: float, f: Features, hr_baseline: float | None) -> list[Action]:
+        """Team 3 15.7: tell the chosen contact while heart rate is still raised; while it is easing or the
+        wearer is asleep, only if the wearer chose that at setup. No call either way."""
+        st, c = self.state, self.cfg
+        if st.contact_messaged or not c.message_contact_on_no_answer or not self.profile.trusted_contact_consented:
+            return []
+        state = self.hr_state(f, hr_baseline, now)
+        if state != "raised" and not self.profile.contact_if_no_answer_calm:
+            if not any(e == "contact_not_told" for _, e, _d in st.log[-20:]):
+                self._log(now, "contact_not_told", hr_state=state)
+            return []
+        st.contact_messaged = True
+        payload = self._payload(f)
+        self._log(now, "contact_message", message_id="contact_no_answer", hr_state=state, **payload)
+        return [Action(Command.MESSAGE_TRUSTED_CONTACT, {"message_id": "contact_no_answer", "hr_state": state,
+                                                         **payload})]
 
     def _show_call_button(self, now: float) -> Action:
         self.state.call_button_shown = True

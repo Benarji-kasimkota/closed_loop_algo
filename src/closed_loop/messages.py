@@ -41,19 +41,28 @@ MESSAGES: dict[str, str] = {
     "baseline_shift": "Your readings this week look different from your usual. Has anything changed, like a new medicine, illness, travel, a new job or the season?",
     "post_episode": "Your heart rate is back near your usual. That lasted {minutes} minutes. You got through it.",
     # v0.2 escalation step (Feasibility Report). Calm words, one large tap, no fast vibration.
-    "pacer_check_in": "Do you feel better now? Tap once for yes, or turn your wrist for no.",
-    "pacer_check_in_again": "Checking in again. Do you feel better now? Tap once for yes.",
+    # Phase B day 6 (Team 1, Team 3 15.7): the settling check and the responsiveness check are kept apart.
+    "pacer_check_in": "Do you feel better now?",
+    "pacer_check_in_again": "Checking in again. Do you feel better now?",
+    "responsive_check": "Tap anywhere, or turn your wrist, to let me know you're there.",
+    "responsive_check_again": "Tap anywhere to let me know you're there.",
     "second_session_offer": "That's okay. Would you like another round of slow breathing?",
     "contact_offer": "Would you like me to message your trusted contact so they can check on you?",
-    "call_button": "If this is a medical emergency, you can call emergency services from here.",
-    "countdown": "You haven't answered and your heart rate is very high. Calling emergency services in {seconds} seconds. Tap to cancel.",
-    "countdown_cancelled": "Okay, no call. I'm still here. The slow breathing can keep running.",
-    "emergency_call_ready": "You haven't answered. Your trusted contact has been told. Tap here to call emergency services.",
+    "crisis_line_offer": "Would you like to talk to someone now? You can call or text 988.",
+    "call_button": "For a medical emergency, you can call 9-1-1 from here.",
+    "countdown": "You haven't answered. Calling for help in {seconds} seconds. Tap anywhere to cancel.",
+    "countdown_call_button": "You haven't answered. The call button will come up in {seconds} seconds. Tap anywhere to cancel.",
+    "countdown_cancelled": "Okay, no call. I'm still here.",
+    "emergency_call_ready": "You haven't answered. Your trusted contact has been told. Tap here to call 9-1-1.",
+    "emergency_call_ready_no_contact": "You haven't answered. Tap here to call 9-1-1.",
     # Sent to the trusted contact, never to the wearer. Never says "unconscious":
     # a watch cannot sense consciousness, only whether the person answers (Team 2).
-    "contact_no_answer": "{name}'s watch asked twice whether they felt better and they did not answer. Heart rate {hr} bpm ({grade} signal). Location attached. Please check on them.",
+    "contact_no_answer": "{name}'s watch checked on them twice and they did not respond. Heart rate {hr} bpm ({grade} signal). Location attached. Please check on them.",
     "contact_wearer_asked": "{name} asked their watch to let you know they're having a hard time and would like you to check on them. Location attached.",
     "contact_emergency_called": "{name}'s watch called emergency services. They did not answer two prompts. Heart rate {hr} bpm ({grade} signal). Location attached.",
+    # Played on the emergency call when auto_call is on (off by default). Says what the watch saw, never
+    # "unconscious" (Team 1, Team 3 15.7).
+    "emergency_call_recording": "This is an automated call from a wearable. The wearer did not respond to two prompts and has not moved. Heart rate {hr} bpm, signal grade {grade}. Their location is being sent.",
     # v0.2 label tap after an episode (Team 1 Phase B day 2): the only way to tell
     # a sudden wave of fear from stress. Feeds the per-person calibration path.
     "label_tap": "When you have a moment: what was that like?",
