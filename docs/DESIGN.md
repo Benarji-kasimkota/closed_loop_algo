@@ -278,7 +278,7 @@ All still untested on real data; every number is a placeholder in the config (do
 - **Team 2, quality-check fixes (sensing doc sec 17.1):** no good grade before a template is learned from still beats; moving parts are fair at most; good needs the two heart-rate estimates within 5 bpm; a contact and clipping check; the accelerometer's strongest rhythm is recorded for every part.
 - **Team 1, wording and labels:** fainting added to the symptoms that show the 9-1-1 line, the safety line reworded, label merging, the breathing offer after a live tap, and a full-symptom episode that built up slowly now counts as confirmed (its weight is still open between Teams 1 and 3).
 - **Emergency step:** rebuilt as section 5.3 describes.
-- **Test round 1** (`harness/round1.py`, `tools/run_round1.py`): split, tune, freeze, test once (docs/TESTING.md).
+- **Test round 1** (`harness/round1.py`, `tools/run_round1.py`): split, tune, freeze, test once, with Team 3's injected-rise grid (M8), step check (M9) and their procedure for an R3 that can't be judged (15.8) (docs/TESTING.md).
 
 ## 6. What is not in this draft
 

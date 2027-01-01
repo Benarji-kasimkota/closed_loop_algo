@@ -287,6 +287,11 @@ def score(rec: Recording, off_rows: list, on_rows: list, groups: dict, lim: dict
                         "caught_on": sum(caught(on_rows, a, b) for a, b in judged_tasks)}
     row["r3_all"] = {"tasks": len(ts), "caught_off": sum(caught(off_rows, a, b) for a, b in ts),
                      "caught_on": sum(caught(on_rows, a, b) for a, b in ts)}
+    # judged people, every task: the history rule is there for the slope rule's 3 h look-back, so
+    # R3 counted without the slope rule (Team 3 15.8 point 1) needs no history
+    jt = ts if judged else []
+    row["r3_no_history"] = {"tasks": len(jt), "caught_off": sum(caught(off_rows, a, b) for a, b in jt),
+                            "caught_on": sum(caught(on_rows, a, b) for a, b in jt)}
     s_off = [(round(r["t"], 1), tuple(sorted(r["flags"]))) for r in off_rows if r.get("flags")]
     s_on = [(round(r["t"], 1), tuple(sorted(r["flags"]))) for r in on_rows if r.get("flags")]
     row["safety_identical"] = s_off == s_on
@@ -301,6 +306,7 @@ def _sum_rows(rows: list) -> dict:
          "lunch_off": {}, "lunch_on": {}, "waking_open_on": 0, "held_on": 0,
          "r3_judged": {"tasks": 0, "caught_off": 0, "caught_on": 0},
          "r3_all": {"tasks": 0, "caught_off": 0, "caught_on": 0},
+         "r3_no_history": {"tasks": 0, "caught_off": 0, "caught_on": 0},
          "safety_identical": True, "countdown_moved_without_cancel": 0,
          "r7": {"trusted_minutes": 0, "off_minutes": 0}}
     for r in rows:
@@ -312,9 +318,9 @@ def _sum_rows(rows: list) -> dict:
                 t[k][m] = t[k].get(m, 0) + v
         t["waking_open_on"] += r["waking_open_on"]
         t["held_on"] += r["held_on"]
-        for k in ("r3_judged", "r3_all"):
+        for k in ("r3_judged", "r3_all", "r3_no_history"):
             for kk in t[k]:
-                t[k][kk] += r[k][kk]
+                t[k][kk] += r.get(k, {}).get(kk, 0)
         t["safety_identical"] &= r["safety_identical"]
         t["countdown_moved_without_cancel"] += r["countdown"]["moved_without_cancel"]
         t["r7"]["trusted_minutes"] += r["r7"]["trusted_minutes"]
@@ -322,19 +328,25 @@ def _sum_rows(rows: list) -> dict:
     return t
 
 
-def judge(rows: list, lim: dict, veto: bool, long_wear_sets=("BIG-IDEAs",)) -> dict:
-    """Round 1 fail marks for one set of people (tuning, test, or one dataset)."""
+def judge(rows: list, lim: dict, veto: bool, long_wear_sets=("BIG-IDEAs",), r3_key: str = "r3_judged",
+          r3_not_judged: bool = False) -> dict:
+    """Round 1 fail marks for one set of people (tuning, test, or one dataset).
+
+    r3_not_judged (Team 3 15.8 point 4): the frozen settings were chosen with --allow-unjudged-r3, so
+    R3 is reported "not judged", never passed, whatever the counts."""
     t = _sum_rows(rows)
     out = {"people": t["people"]}
-    j = t["r3_judged"]
+    j = t[r3_key]
     keep_limit = lim["R3_keep_veto"] if veto else lim["R3_keep"]
     kept = None if j["caught_off"] == 0 else j["caught_on"] / j["caught_off"]
     too_few = j["caught_off"] < int(lim["min_openings"])
     out["R3"] = {"judged_tasks": j["tasks"], "openings_off": j["caught_off"], "kept_on": j["caught_on"],
                  "kept_share": kept, "interval_95": wilson(j["caught_on"], j["caught_off"]),
                  "limit": keep_limit, "too_few_to_judge": too_few,
-                 "pass": None if (kept is None or too_few) else kept >= keep_limit,
-                 "all_people": t["r3_all"]}
+                 "pass": None if (kept is None or too_few or r3_not_judged) else kept >= keep_limit,
+                 "all_people": t["r3_all"], "without_history_rule": t["r3_no_history"]}
+    if r3_not_judged:
+        out["R3"]["status"] = "not judged (settings chosen with --allow-unjudged-r3)"
     off_l = sum(t["open_off"][g] for g in LOOKALIKE_GROUPS)
     on_l = sum(t["open_on"][g] for g in LOOKALIKE_GROUPS)
     removed = None if off_l == 0 else (off_l - on_l) / off_l
@@ -394,6 +406,11 @@ def rules_on(cfg: Config) -> Config:
     return replace(cfg, shape=replace(cfg.shape, rise_slope=True, two_signal=True))
 
 
+def slope_off(cfg: Config) -> Config:
+    """Team 3 15.8 point 1: the two-signal roll-up and skin-conductance mode judged without the slope rule."""
+    return replace(cfg, shape=replace(cfg.shape, rise_slope=False, two_signal=True))
+
+
 def rules_off(cfg: Config) -> Config:
     return replace(cfg, shape=replace(cfg.shape, rise_slope=False, two_signal=False, eda_mode="off"))
 
@@ -404,21 +421,16 @@ def grid(g: dict | None = None) -> list[dict]:
     return [dict(zip(keys, vals)) for vals in itertools.product(*(g[k] for k in keys))]
 
 
-def choose(candidates: list[dict], allow_unjudged_r3: bool = False) -> dict | None:
+def choose(candidates: list[dict]) -> dict | None:
     """Team 3 15.6 choice rule: pass R3 and R6 on tuning, then remove the most look-alikes;
-    on a tie, hold back fewer offers. A candidate whose R3 is too few to judge cannot pass,
-    unless allow_unjudged_r3 (a developer addition, recorded in frozen.json): then a candidate
-    whose R3 could not be judged may still be chosen on R6 and R4, but one that fails R3 never is."""
-    def r3_ok(c):
-        p = c["judge"]["R3"]["pass"]
-        return p is True or (allow_unjudged_r3 and p is None)
-    ok = [c for c in candidates if r3_ok(c) and c["judge"]["R6"]["pass"]]
+    on a tie, hold back fewer offers. A candidate whose R3 is too few to judge cannot pass."""
+    ok = [c for c in candidates if c["judge"]["R3"]["pass"] is True and c["judge"]["R6"]["pass"]]
     if not ok:
         return None
     return sorted(ok, key=lambda c: (-(c["judge"]["R4"]["removed"] or 0.0), c["judge"]["held_back"]))[0]
 
 
-def replay_pair(rec: Recording, cfg: Config, off_cache: dict | None = None):
+def replay_pair(rec: Recording, cfg: Config, off_cache: dict | None = None, on_fn=None):
     from .runner import replay
     key = (rec.dataset, rec.subject)
     if off_cache is not None and key in off_cache:
@@ -427,7 +439,7 @@ def replay_pair(rec: Recording, cfg: Config, off_cache: dict | None = None):
         off = replay(rec, rules_off(cfg))["rows"]
         if off_cache is not None:
             off_cache[key] = off
-    on = replay(rec, rules_on(cfg))["rows"]
+    on = replay(rec, (on_fn or rules_on)(cfg))["rows"]
     return off, on
 
 
@@ -441,18 +453,100 @@ def is_judged(rec: Recording, anxiety: dict, lim: dict) -> bool:
 
 
 def run_people(recs: list[Recording], cfg: Config, groups: dict, lim: dict, anxiety: dict,
-               off_cache: dict | None = None, progress=None) -> list[dict]:
+               off_cache: dict | None = None, progress=None, on_fn=None) -> list[dict]:
     rows = []
     for rec in recs:
-        off, on = replay_pair(rec, cfg, off_cache)
+        off, on = replay_pair(rec, cfg, off_cache, on_fn)
         rows.append(score(rec, off, on, groups, lim, is_judged(rec, anxiety, lim)))
         if progress:
             progress(rec)
     return rows
 
 
+GROUP_A = ("pulse_quality.minute_min_pass", "shape.eda_mode")
+GROUP_B = ("shape.fast_rise_s", "shape.slow_extra_bpm")
+
+
+def _sub(g: dict, keys) -> dict:
+    return {k: v for k, v in g.items() if k in keys}
+
+
+def spec_defaults(base: Config, keys) -> dict:
+    out = {}
+    for k in keys:
+        sec, fld = k.split(".", 1)
+        out[k] = getattr(getattr(base, sec), fld)
+    return out
+
+
+def tune_unjudged_r3(recs: list[Recording], base: Config, groups: dict, lim: dict, anxiety: dict,
+                     g: dict, cache: dict, rise_grid: dict | None = None, progress=None) -> dict:
+    """Team 3 15.8: the choice when R3 is too few to judge and --allow-unjudged-r3 is passed.
+
+    1. Two-signal roll-up and skin-conductance mode: chosen on R3 counted without the slope rule
+       (every stress task of the judged people, no history rule). Among settings that pass R3 and R6,
+       the one that keeps the most stress openings; on a tie, the one that removes more look-alikes.
+    2. Slope settings: chosen on the injected-rise grid (M8) in the tuning people's quiet minutes;
+       at least 90% of fast rises must keep their live offer. Among passing settings, the one that
+       removes the most look-alikes (R4, rules on).
+    3. A group that cannot be judged keeps the spec defaults, never the most-removals setting.
+    """
+    from .shape_round import R5_GRID, r5_grid
+    rise_grid = rise_grid or R5_GRID
+    floor = float(base.two_check.gate_min_rise_bpm)
+    out = {"procedure": "Team 3 15.8", "group_a": {}, "group_b": {}}
+    # group A
+    a_cands = []
+    for ov in grid(_sub(g, GROUP_A)):
+        cfg = with_overrides(base, ov)
+        rows = run_people(recs, cfg, groups, lim, anxiety, cache, on_fn=slope_off)
+        j = judge(rows, lim, veto=ov.get("shape.eda_mode") == "veto", r3_key="r3_no_history")
+        a_cands.append({"overrides": ov, "judge": j})
+        if progress:
+            progress({"group_a": ov})
+    ok = [c for c in a_cands if c["judge"]["R3"]["pass"] is True and c["judge"]["R6"]["pass"]]
+    if ok:
+        best = sorted(ok, key=lambda c: (-(c["judge"]["R3"]["kept_share"] or 0.0), -(c["judge"]["R4"]["removed"] or 0.0)))[0]
+        a_choice, a_why = best["overrides"], "passes R3 (without the slope rule) and R6; keeps the most stress openings"
+    else:
+        a_choice = spec_defaults(base, _sub(g, GROUP_A))
+        judged = any(not c["judge"]["R3"]["too_few_to_judge"] for c in a_cands)
+        a_why = ("no setting passed R3 without the slope rule; spec defaults kept" if judged
+                 else "R3 too few to judge even without the slope rule; spec defaults kept")
+    out["group_a"] = {"candidates": a_cands, "choice": a_choice, "why": a_why}
+    # group B
+    people_off = {f"{r.dataset}/{r.subject}": cache[(r.dataset, r.subject)] for r in recs if (r.dataset, r.subject) in cache}
+    grids, b_cands = {}, []
+    for ov in grid(_sub(g, GROUP_B)):
+        cfg = with_overrides(base, {**a_choice, **ov})
+        key = cfg.shape.fast_rise_s
+        if key not in grids:
+            grids[key] = r5_grid(people_off, cfg, floor, rise_grid)
+        rg = grids[key]
+        rows = run_people(recs, cfg, groups, lim, anxiety, cache)
+        j = judge(rows, lim, veto=cfg.shape.eda_mode == "veto")
+        b_cands.append({"overrides": ov, "rise_grid": {k: rg[k] for k in ("fast_kept", "fast_cells_judged", "fast_cells",
+                                                                          "judged", "pass")}, "judge": j})
+        if progress:
+            progress({"group_b": ov})
+    ok = [c for c in b_cands if c["rise_grid"]["pass"] is True and c["judge"]["R6"]["pass"]]
+    if ok:
+        best = sorted(ok, key=lambda c: (-(c["judge"]["R4"]["removed"] or 0.0), c["judge"]["held_back"]))[0]
+        b_choice, b_why = best["overrides"], "keeps at least 90% of injected fast rises; removes the most look-alikes"
+    else:
+        b_choice = spec_defaults(base, _sub(g, GROUP_B))
+        judged = any(c["rise_grid"]["judged"] for c in b_cands)
+        b_why = ("no slope setting kept 90% of injected fast rises; spec defaults kept" if judged
+                 else "the injected-rise grid could not be judged (too few quiet minutes or people); spec defaults kept")
+    out["group_b"] = {"candidates": b_cands, "choice": b_choice, "why": b_why,
+                      "rise_grids": {str(k): v for k, v in grids.items()}}
+    out["choice"] = {**a_choice, **b_choice}
+    return out
+
+
 def tune(recs: list[Recording], base: Config, groups: dict, lim: dict, anxiety: dict,
-         g: dict | None = None, progress=None, allow_unjudged_r3: bool = False) -> dict:
+         g: dict | None = None, progress=None, allow_unjudged_r3: bool = False, rise_grid: dict | None = None) -> dict:
+    g = g or TUNING_GRID
     cache: dict = {}
     cands = []
     for ov in grid(g):
@@ -462,15 +556,21 @@ def tune(recs: list[Recording], base: Config, groups: dict, lim: dict, anxiety: 
                       "people": rows})
         if progress:
             progress(ov)
-    best = choose(cands, allow_unjudged_r3)
-    r3_unjudged = best is not None and best["judge"]["R3"]["pass"] is None
-    why = ("passes R3 and R6 on the tuning people and removes the most look-alike openings" if best and not r3_unjudged
-           else "R3 could not be judged on the tuning people (too few stress openings); chosen on R6 and R4 only, "
-                "because --allow-unjudged-r3 was passed" if best
-           else "no setting passed R3 and R6 on the tuning people; nothing frozen. If R3 was too few to judge "
-                "(see tuning.json), the history rule may have left too few WESAD stress tasks: see TESTING.md")
-    return {"candidates": cands, "choice": None if best is None else best["overrides"], "why": why,
-            "r3_unjudged_choice": r3_unjudged}
+    best = choose(cands)
+    if best is not None:
+        return {"candidates": cands, "choice": best["overrides"], "r3_unjudged_choice": False,
+                "why": "passes R3 and R6 on the tuning people and removes the most look-alike openings"}
+    r3_unjudged = all(c["judge"]["R3"]["too_few_to_judge"] for c in cands)
+    if not (allow_unjudged_r3 and r3_unjudged):
+        why = "no setting passed R3 and R6 on the tuning people; nothing frozen"
+        if r3_unjudged:
+            why += (". R3 was too few to judge for every setting (the history rule may leave too few WESAD stress "
+                    "tasks): see TESTING.md, or pass --allow-unjudged-r3")
+        return {"candidates": cands, "choice": None, "r3_unjudged_choice": False, "why": why}
+    fb = tune_unjudged_r3(recs, base, groups, lim, anxiety, g, cache, rise_grid, progress)
+    return {"candidates": cands, "choice": fb["choice"], "r3_unjudged_choice": True, "fallback": fb,
+            "why": "R3 too few to judge; chosen by Team 3 15.8 (--allow-unjudged-r3). Two-signal settings: "
+                   + fb["group_a"]["why"] + ". Slope settings: " + fb["group_b"]["why"] + "."}
 
 
 # ---------------------------------------------------------------- freeze, then test once
@@ -517,11 +617,19 @@ def mark_tested(path: str | Path) -> None:
     p.write_text(json.dumps(rec, indent=2, default=str))
 
 
-def by_dataset(rows: list, lim: dict, veto: bool) -> dict:
+def by_dataset(rows: list, lim: dict, veto: bool, r3_not_judged: bool = False) -> dict:
     out: dict = {}
     for ds in sorted({r["dataset"] for r in rows}):
-        out[ds] = judge([r for r in rows if r["dataset"] == ds], lim, veto)
+        out[ds] = judge([r for r in rows if r["dataset"] == ds], lim, veto, r3_not_judged=r3_not_judged)
     return out
+
+
+def rise_checks(people_off: dict, cfg: Config, rise_grid: dict | None = None, r5b: dict | None = None) -> dict:
+    """Team 3 M8 and M9 on the frozen settings: the injected-rise grid and the R5b step check."""
+    from .shape_round import r5_grid, r5b_step
+    floor = float(cfg.two_check.gate_min_rise_bpm)
+    return {"M8_rise_grid": r5_grid(people_off, cfg, floor, rise_grid),
+            "M9_R5b_step": r5b_step(people_off, cfg, floor, r5b)}
 
 
 def header(cfg: Config) -> dict:

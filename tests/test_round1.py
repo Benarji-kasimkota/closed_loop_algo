@@ -201,10 +201,73 @@ def test_round1_tune_runs_end_to_end_on_a_small_grid(tmp_path):
     assert res["choice"] is None
 
 
-def test_unjudged_r3_can_be_chosen_only_when_asked_and_never_a_failed_one():
+def quiet_rows(minutes, hr=65.0, t0=0.0):
+    """Replay-like rows: one row every 10 s, still and awake, a steady heart rate."""
+    return [row(t0 + 10.0 * i + 10.0, hr=hr) for i in range(int(minutes * 6))]
+
+
+def test_rise_grid_keeps_fast_rises_at_the_spec_limit_and_not_at_five_minutes():
+    from closed_loop.harness.shape_round import R5_GRID, r5_grid
+    people = {f"P{i}": quiet_rows(80) for i in range(10)}
+    g = dict(R5_GRID, per_cell=2, min_per_cell=20)
+    cfg = Config()
+    res = r5_grid(people, cfg, 12.0, g)   # the daily preset's 12 bpm gate floor
+    assert res["judged"] and res["pass"] is True and res["fast_kept"] >= 0.9
+    cell = next(c for c in res["cells"] if c["reach70_min"] == 40 and c["gap_s"] == 2400.0)
+    assert cell["read_slow_share"] == 1.0                # a 40-min climb is read as slow
+    five = round1.with_overrides(cfg, {"shape.fast_rise_s": 300.0})
+    # a 5-min limit reads the 10-min climbs as slow, and a +12 bpm slow rise misses the extra margin
+    assert r5_grid(people, five, 12.0, g)["pass"] is False
+    # too few people: not judged
+    assert r5_grid({"P0": quiet_rows(80)}, cfg, 12.0, g)["pass"] is None
+
+
+def test_step_check_sends_an_earlier_step_to_the_evening_list():
+    from closed_loop.harness.shape_round import R5B, r5b_step
+    cfg = Config()
+    res = r5b_step({f"P{i}": quiet_rows(200) for i in range(3)}, cfg, float(cfg.two_check.gate_min_rise_bpm),
+                   dict(R5B, per_person=5))
+    assert res["n"] == 15 and res["live"] == 0 and res["thin_guard_blocked"] == 0 and res["pass"] is True
+    assert r5b_step({"P0": quiet_rows(60)}, cfg, 12.0)["pass"] is None   # no 3 h of quiet minutes
+
+
+def test_choice_rule_never_takes_an_unjudged_r3():
     def c(ov, r3):
         return {"overrides": ov, "judge": {"R3": {"pass": r3}, "R6": {"pass": True}, "R4": {"removed": 0.5},
                                            "held_back": 0}}
     assert round1.choose([c("a", None)]) is None
-    assert round1.choose([c("a", None)], allow_unjudged_r3=True)["overrides"] == "a"
-    assert round1.choose([c("b", False)], allow_unjudged_r3=True) is None
+    assert round1.choose([c("b", False)]) is None
+
+
+def test_r3_is_reported_not_judged_with_the_flag():
+    r = {"dataset": "WESAD", "subject": "S2", "open_off": {g: 0 for g in round1.GROUPS},
+         "open_on": {g: 0 for g in round1.GROUPS}, "lunch_off": {}, "lunch_on": {}, "waking_open_on": 0,
+         "held_on": 0, "r3_judged": {"tasks": 20, "caught_off": 20, "caught_on": 20},
+         "r3_all": {"tasks": 20, "caught_off": 20, "caught_on": 20}, "safety_identical": True,
+         "countdown": {"moved_without_cancel": 0}, "r7": {"trusted_minutes": 0, "off_minutes": 0}}
+    j = round1.judge([r], LIM, veto=False, r3_not_judged=True)
+    assert j["R3"]["pass"] is None and "not judged" in j["R3"]["status"]
+
+
+def test_unjudged_fallback_keeps_spec_defaults_when_nothing_can_be_judged(tmp_path):
+    rng = np.random.default_rng(5)
+    recs = []
+    for i in range(2):
+        beats, ppg, acc, labels, ecg = make_session(rng, [(600, 66, 1, "still"), (300, 105, 2, "still")])
+        n4 = int(len(ppg) / 64 * 4)
+        d = {"subject": f"S{i + 2}", "signal": {"wrist": {"BVP": ppg[:, None], "ACC": np.round(acc * 64).astype(np.int8),
+                                                          "EDA": np.full((n4, 1), 2.0), "TEMP": np.full((n4, 1), 33.0)},
+                                                "chest": {"ECG": ecg[:, None]}}, "label": labels.astype(np.int64)}
+        p = tmp_path / f"S{i + 2}.pkl"
+        with open(p, "wb") as fh:
+            pickle.dump(d, fh, protocol=2)
+        recs.append(loaders.load_wesad(p))
+    small = {"shape.fast_rise_s": [300.0, 600.0], "pulse_quality.minute_min_pass": [5], "shape.eda_mode": ["off"],
+             "shape.slow_extra_bpm": [5.0]}
+    res = round1.tune(recs, Config(), round1.DEFAULT_LABEL_GROUPS, LIM, {}, small, allow_unjudged_r3=True)
+    assert res["r3_unjudged_choice"] is True
+    # nobody's anxiety score is known and the recordings have no long quiet stretch, so both groups
+    # keep the spec defaults, never the setting that removes the most openings
+    assert res["choice"] == {"pulse_quality.minute_min_pass": 5, "shape.eda_mode": "off",
+                             "shape.fast_rise_s": 600.0, "shape.slow_extra_bpm": 5.0}
+    assert "spec defaults" in res["fallback"]["group_a"]["why"] and "spec defaults" in res["fallback"]["group_b"]["why"]

@@ -192,5 +192,7 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 1. The WESAD anxiety score reverses items 1, 4 and 6 (at ease, relaxed, pleasant). Is that the right item order?
 
 ### For Team 3 (Algorithm)
-1. R3 counts only stress tasks with an hour of recording before them. WESAD's stress task often starts earlier, so R3 may be too few to judge on the tuning people. Lower `history_s`, or choose on R6 and R4 only (`--allow-unjudged-r3`)?
-2. The R5 spec grid (+12, +20, +30 bpm by 2 to 40 min by 5 to 15 min held, Team 3 M8) and the R5b check (M9) are not built yet; round 1 runs the existing R5 injections on BIG IDEAs and ADARP.
+1. **R3 with too few stress tasks.** Answered by Team 3 (sec 15.8, Jan 1): `--allow-unjudged-r3` now follows their procedure (docs/TESTING.md).
+2. **M8 and M9.** Built: the injected-rise grid runs in tuning under the flag and again on the frozen settings; the step check runs on the frozen settings.
+3. Which gate preset should round 1 replay with? The default is the model's own settings, whose gate floor is 0 bpm, so any slow rise clears the extra margin and the slow-rise path is hardly tested. `--preset one_a_day` (12 bpm) or `one_a_week` (20 bpm) changes that.
+4. In the rise grid, a 40-minute climb needs a 58-minute ramp. The stretch holds the 10-minute pre-level, the 40-minute gap and the held window, so the ramp is cut to 51 minutes and starts inside the pre-level. Should those cells use a longer stretch?

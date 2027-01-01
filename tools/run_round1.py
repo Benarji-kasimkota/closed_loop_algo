@@ -25,9 +25,12 @@ add "stress_predict" if you have it. Nothing is uploaded.
 
 Options: --out DIR (default results/round1); --groups FILE (a JSON label-group mapping,
 default Team 3 15.7's); --limits FILE (JSON fail marks, default round1.ROUND1_LIMITS);
---small-grid (one setting per knob, to check the pipeline end to end quickly);
---allow-unjudged-r3 (if R3 is too few to judge on the tuning people, choose on R6 and R4
-only; frozen.json and the results say so).
+--preset one_a_day|one_a_week (a gate preset for every replay; pass the same one to both
+stages, or the test refuses the changed config); --small-grid (one setting per knob, to check the pipeline end to end quickly);
+--allow-unjudged-r3 (if R3 is too few to judge on the tuning people, Team 3 15.8's
+procedure: two-signal settings chosen on R3 without the slope rule, slope settings on the
+injected-rise grid, spec defaults where neither can be judged; R3 is then reported not
+judged, and frozen.json and the results say so).
 
 A pass means ready for the pilot, not that the device detects panic (Team 3 11.4).
 """
@@ -44,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from closed_loop import __version__  # noqa: E402
 from closed_loop.config import Config  # noqa: E402
+from closed_loop.presets import GATE_PRESETS, apply_preset, get_preset  # noqa: E402
 from closed_loop.harness import round1, runner  # noqa: E402
 from closed_loop.harness.shape_round import shape_round  # noqa: E402
 from run_lab_round import SECONDS_PER_DATA_HOUR, _hms, load, read_plan  # noqa: E402
@@ -65,12 +69,14 @@ def _load(plan, names):
     return out
 
 
-def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict | None) -> str:
+def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict | None, rises: dict | None = None) -> str:
     L = [f"# Test round 1", "", f"Model {__version__}.", ""]
     L.append("Split (fixed seed): " + "; ".join(f"{ds}: tune {len(v['tune'])}, test {len(v['test'])}"
                                               for ds, v in split.items()))
     if frozen:
         L += ["", f"Frozen config {frozen['config_hash']} with {json.dumps(frozen['overrides'])}."]
+        if frozen.get("r3_unjudged_choice"):
+            L += ["", "Chosen with --allow-unjudged-r3 (Team 3 15.8): R3 is reported as not judged, never passed."]
     for name, j in (("Tuning", tune), ("Test", test)):
         if not j:
             continue
@@ -78,11 +84,18 @@ def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict |
               "|---|---|---|---|---|---|"]
         for ds, v in j.items():
             r3, r4, r7 = v["R3"], v["R4"], v["R7"]
-            r3s = "too few to judge" if r3["too_few_to_judge"] else f"{r3['kept_share']:.0%} {r3['interval_95']}"
+            r3s = ("not judged" if r3.get("status") else "too few to judge" if r3["too_few_to_judge"]
+                   else f"{r3['kept_share']:.0%} {r3['interval_95']}")
             r4s = "too few to judge" if r4["too_few_to_judge"] else f"{r4['removed']:.0%} {r4['interval_95']}"
             r7s = "no ECG" if r7["share_off"] is None else f"{r7['share_off']:.1%} ({'pass' if r7['pass'] else 'FAIL'})"
             L.append(f"| {ds} | {r3s} | {r4s} | {'pass' if v['R6']['pass'] else 'FAIL'} | {r7s} | "
                      f"{v['offer_budget']['counted']} |")
+    if rises:
+        m8, m9 = rises["M8_rise_grid"], rises["M9_R5b_step"]
+        f8 = "not judged" if m8["pass"] is None else f"{m8['fast_kept']:.0%} of fast rises kept ({'pass' if m8['pass'] else 'FAIL'})"
+        f9 = "not judged (needs about 3 h of quiet minutes)" if m9["pass"] is None else \
+            f"{m9['live']} of {m9['n']} step rises got a live offer ({'pass' if m9['pass'] else 'FAIL'})"
+        L += ["", f"Injected-rise grid (M8): {f8}. Step check (M9): {f9}."]
     L += ["", "R3 is judged only on WESAD people whose own anxiety score rose after the stress task, and only on tasks "
           "with an hour of recording before them; the all-people counts are in the JSON. Fewer than 10 openings is too "
           "few to judge. A pass means ready for the pilot, not that the device detects panic."]
@@ -99,8 +112,10 @@ def main(argv=None) -> int:
     ap.add_argument("--limits", type=Path)
     ap.add_argument("--small-grid", action="store_true")
     ap.add_argument("--retest", action="store_true")
+    ap.add_argument("--preset", choices=sorted(GATE_PRESETS),
+                    help="gate preset for every replay (default: none, the model's own defaults, gate floor 0 bpm)")
     ap.add_argument("--allow-unjudged-r3", action="store_true",
-                    help="if R3 is too few to judge on the tuning people, choose on R6 and R4 only (recorded)")
+                    help="if R3 is too few to judge on the tuning people, use Team 3 15.8's procedure (recorded)")
     a = ap.parse_args(argv)
 
     plan = read_plan(a.plan)
@@ -132,7 +147,7 @@ def main(argv=None) -> int:
 
     (a.out / "split.json").write_text(json.dumps({"split": split, "seed": lim["split_seed"],
                                                   "wesad_anxiety": anxiety}, indent=2, default=str))
-    base = Config()
+    base = Config() if not a.preset else apply_preset(Config(), get_preset(a.preset))
     if a.stage == "tune":
         people = round1.pick(recs, split, "tune")
         t0 = time.time()
@@ -146,8 +161,10 @@ def main(argv=None) -> int:
         fz = round1.freeze(a.out / "frozen.json", base, res["choice"], split, lim, groups, res["r3_unjudged_choice"])
         if res["r3_unjudged_choice"]:
             print(res["why"])
-        best = next(c for c in res["candidates"] if c["overrides"] == res["choice"])
-        (a.out / "summary.md").write_text(summary_md(round1.by_dataset(best["people"], lim, False), None, split, fz))
+        best = next((c for c in res["candidates"] if c["overrides"] == res["choice"]), None)
+        if best is not None:
+            (a.out / "summary.md").write_text(summary_md(round1.by_dataset(best["people"], lim, False,
+                                                                           res["r3_unjudged_choice"]), None, split, fz))
         print(f"frozen {fz['config_hash']}: {json.dumps(res['choice'])}")
         print(f"now commit it: git add {a.out / 'frozen.json'} && git commit -m \"Round 1: frozen config\"")
         return 0
@@ -161,32 +178,40 @@ def main(argv=None) -> int:
         split = fz["split"]
         people = round1.pick(recs, split, "test")
         veto = cfg.shape.eda_mode == "veto"
-        rows = round1.run_people(people, cfg, groups, lim, anxiety,
+        nj = bool(fz.get("r3_unjudged_choice"))
+        off_rows: dict = {}
+        rows = round1.run_people(people, cfg, groups, lim, anxiety, off_rows,
                                  progress=lambda r: print(f"  {r.dataset} {r.subject} done", flush=True))
         shape = {}
         for name, (item, rs) in _load(plan, TEST_B + REPORT_ONLY).items():
             if name in LONG_WEAR_SETS:
                 shape[name] = shape_round(rs, cfg, None, runner.DEFAULT_LIMITS)
             if name not in REPORT_ONLY:
-                rows += round1.run_people(rs, cfg, groups, lim, anxiety)
+                rows += round1.run_people(rs, cfg, groups, lim, anxiety, off_rows)
             else:
                 shape.setdefault("report_only", {})[name] = round1.by_dataset(
                     round1.run_people(rs, cfg, groups, lim, anxiety), lim, veto)
             print(f"  test B {name} done", flush=True)
-        test = round1.by_dataset(rows, lim, veto)
+        test = round1.by_dataset(rows, lim, veto, nj)
+        # Team 3 M8 and M9 on the frozen settings: every test person and Test B recording with quiet minutes
+        rises = round1.rise_checks({f"{k[0]}/{k[1]}": v for k, v in off_rows.items()}, cfg)
+        print("  rise grid (M8) and step check (M9) done", flush=True)
         tuning = json.loads((a.out / "tuning.json").read_text()) if (a.out / "tuning.json").exists() else None
         vs = None
-        if tuning:
-            best = next(c for c in tuning["candidates"] if c["overrides"] == fz["overrides"])
-            tune_j = round1.judge(best["people"], lim, veto)
-            test_j = round1.judge([r for r in rows if r["dataset"] in ("WESAD", "PPG-DaLiA")], lim, veto)
+        best = None if not tuning else next((c for c in tuning["candidates"] if c["overrides"] == fz["overrides"]), None)
+        if best is not None:
+            tune_j = round1.judge(best["people"], lim, veto, r3_not_judged=nj)
+            test_j = round1.judge([r for r in rows if r["dataset"] in ("WESAD", "PPG-DaLiA")], lim, veto, r3_not_judged=nj)
             vs = round1.test_vs_tuning(test_j, tune_j, lim)
         out = {"header": round1.header(cfg), "frozen": fz, "retest": bool(fz.get("tested_at")),
-               "by_dataset": test, "all": round1.judge(rows, lim, veto), "test_vs_tuning": vs,
-               "shape_round_long_wear": shape, "people": rows}
+               "allow_unjudged_r3": nj, "by_dataset": test, "all": round1.judge(rows, lim, veto, r3_not_judged=nj),
+               "test_vs_tuning": vs, "rise_checks": rises, "shape_round_long_wear": shape, "people": rows,
+               "round_complete": rises["M9_R5b_step"]["pass"] is not None,
+               "round_complete_note": ("round 1 is complete only with the M9 step check judged (Team 3 15.8); "
+                                       "it needs recordings with about 3 h of quiet minutes, so BIG IDEAs or ADARP")}
         (a.out / "test.json").write_text(json.dumps(out, indent=2, default=str))
         round1.mark_tested(a.out / "frozen.json")
-        (a.out / "summary.md").write_text(summary_md(None, test, split, fz))
+        (a.out / "summary.md").write_text(summary_md(None, test, split, fz, rises))
         print(f"round 1 test written to {a.out / 'test.json'} and {a.out / 'summary.md'}")
         return 0
 
