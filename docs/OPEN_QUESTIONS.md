@@ -173,3 +173,24 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 2. **Drift guard window.** Answered by Team 3 (sec 14.2, Dec 31): the 2 h window now ends where the pre-level starts, has no vote with under 60 good minutes, and a pre-level with under 6 good minutes takes the slow-rise path instead of blocking. In the shape round's injected rises the stretch has no 2 h of history before the pre-level, so the drift guard has no vote there.
 3. **Per-person limit** is taken literally: 1.5 times the slowest confirmed rise after 3 days, capped at 40 minutes, with no floor, so a person whose episodes all rose in 3 minutes gets a 4.5 min limit. Is a floor (for example the 10 min default) wanted?
 4. With the base 5 min held window (the presets use 10), a 3 min late jump is more than half the window, so it is sometimes read as a slow rise. Should the late-jump test use the minutes before the jump instead of the held median?
+
+## Day 6 (Jan 1)
+
+### Answers recorded (Team 1)
+- Keep "Panic or sudden fear" as the first choice.
+- "Nothing I noticed" teaches the ordinary level once its day closes with no panic label.
+- 36 h before a day's ordinary answers count is right.
+- Automatic labels never move the levels (`adaptive.ordinary_from_auto` stays off).
+- Still open between Team 1 and Team 3: the weight of a "slow building" answer (`slow_building_weight`).
+
+### For bennu and the clinicians (emergency step)
+1. Automatic 9-1-1 call against a call-back from a monitoring centre. Auto call is off until the pilot.
+2. 988 is US only; what to offer outside the US.
+3. The hard-sign numbers (150 bpm, under 40 or 20 below resting, pulse lost, a 30 bpm fall in 2 min) are placeholders for a cardiologist to set.
+
+### For Team 1 (Psychology)
+1. The WESAD anxiety score reverses items 1, 4 and 6 (at ease, relaxed, pleasant). Is that the right item order?
+
+### For Team 3 (Algorithm)
+1. R3 counts only stress tasks with an hour of recording before them. WESAD's stress task often starts earlier, so R3 may be too few to judge on the tuning people. Lower `history_s`, or choose on R6 and R4 only (`--allow-unjudged-r3`)?
+2. The R5 spec grid (+12, +20, +30 bpm by 2 to 40 min by 5 to 15 min held, Team 3 M8) and the R5b check (M9) are not built yet; round 1 runs the existing R5 injections on BIG IDEAs and ADARP.

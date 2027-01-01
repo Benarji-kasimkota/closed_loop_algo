@@ -142,12 +142,14 @@ Built from the Feasibility Report and the Phase B day 1 and day 2 findings. Ever
 - Sudden steady jump of 40 bpm within a minute to 130 or more at rest: asks the red-flag questions.
 - The 150 bpm ceiling is unchanged apart from the trembling check.
 
-### 5.3 Emergency step (bennu, Dec 27; Teams 1 and 2; `escalation.py`)
-1. When a breathing session ends and arousal is still flagged, the watch asks once (one large tap or a wrist turn, slow vibration). Settled means the person says better and HR has come at least half way back to baseline.
-2. Answered "not better": a second session, an offer to message the trusted contact (only with their consent at setup) and the call button, shown from here on, for medical emergencies. Every press is logged.
-3. Two prompts unanswered with no hard sign: the trusted contact gets a message with location, HR with its grade, and "did not answer two prompts". Prompts continue. The watch never says "unconscious".
-4. Unanswered plus a hard sign (150 or more at rest, or the pulse lost while the watch is on the wrist) after about a minute without moving: a loud 30 s countdown with a cancel button.
-5. At the end of the countdown: with `escalation.auto_call` off (the default), the call button is shown loudly and the contact is told; with it on, the phone calls emergency services and the contact. Auto call stays off until the legal question (Illinois bans automatic dialers without two-way talk) and the clinician review are done.
+### 5.3 Emergency step (bennu, Dec 27; Team 1 day 6 design and Team 3 15.7, Jan 1; `escalation.py`)
+Two different questions, asked apart: "do you feel better?" (settling) and "are you there?" (responsiveness). Every number is a needs-review placeholder in `escalation.*`; a cardiologist sets the hard-sign numbers.
+1. **Settling check.** When a breathing session ends and arousal is still flagged, the watch asks once: "Do you feel better now?", Yes or Not yet. Settled means "better" and heart rate at least half way back to its start.
+2. **Not yet.** The screens come one at a time: one more breathing round (at most `extra_rounds_max`, 1), then a message to the trusted contact (only with consent given at setup), then an offer to call or text 988 (`offer_crisis_line`, US only), then the call button for a medical emergency, shown from then on. Every press is logged.
+3. **No answer to the settling check.** The watch moves to the responsiveness check: "Tap anywhere, or turn your wrist", then a stronger vibration with sound. Any tap or movement counts as an answer and goes to the not-yet screens.
+4. **No answer to either.** The trusted contact is told (location, heart rate with its grade, "did not answer two prompts") while heart rate is raised; while it is easing or the person is asleep, only if the wearer chose that at setup (`contact_if_no_answer_calm`). Prompts repeat every 5 minutes while awake. The watch never says "unconscious".
+5. **Countdown** only with no answer, no movement for about a minute and a hard sign: 150 bpm or more at rest, under 40 bpm or 20 bpm below the wearer's resting rate held for a minute, the pulse lost after 2 minutes of good signal, or a fall of more than 30 bpm within 2 minutes. Any tap or movement cancels it.
+6. **End of the countdown:** with `escalation.auto_call` off (the default), the call button is shown loudly and the contact is told; with it on, the phone calls emergency services with a recorded message and tells the contact. Auto call stays off until the pilot, the legal question and the clinician review.
 - Prompts happen only while awake; asleep, they stop and the safety rules keep running.
 
 ### 5.4 Rolling baseline (Team 3 section 12.3; `baseline.py`, `trends.py`)
@@ -268,6 +270,15 @@ Team 1, labels (Team 1 review, day 5 Inputs, settled by Team 3 14.5):
 - **Which labels move the levels** (`adaptive.LevelRules`): the episode level moves only on a full-symptom panic label (fast build-up and at least 4 symptoms); limited-symptom answers are kept but move nothing. The ordinary level learns from "something physical" and "nothing I noticed" only once their day closes with no panic label. "Stress or worry" and "don't remember" move nothing. A live tap moves a level 1/8, an evening answer 1/16; answers over 36 h late, low-confidence ones, repeats of the same episode and two-candidate matches move nothing; each level moves at most once a day. The per-person threshold and report count days with a confirmed episode, not episodes.
 
 The shape round (`harness/shape_round.py`, T11) replays each preset with the rules off, on and on with the veto, and scores Team 3's pass marks R1-R6, catch rate by onset type and 4-of-6 against 5-of-6 minutes (docs/TESTING.md).
+
+### 5.13 Phase B day 6: cross-team review of PR 8 (Teams 1, 2 and 3, Jan 1)
+
+All still untested on real data; every number is a placeholder in the config (docs/PARAMETERS.md).
+- **Team 3, rule fixes (doc sec 15):** rise time now starts at the last minute at or below 20% of the rise (M1); the drift guard uses the median (M2); Part A counts a missing minute as not agreeing (M3); Part B compares the held window with the pre-level stretch and uses still minutes only (M4); the late jump compares 2-minute medians (M5); a rise under 5 bpm is a plateau and takes the slow-rise path; the per-person limit never goes below 10 minutes.
+- **Team 2, quality-check fixes (sensing doc sec 17.1):** no good grade before a template is learned from still beats; moving parts are fair at most; good needs the two heart-rate estimates within 5 bpm; a contact and clipping check; the accelerometer's strongest rhythm is recorded for every part.
+- **Team 1, wording and labels:** fainting added to the symptoms that show the 9-1-1 line, the safety line reworded, label merging, the breathing offer after a live tap, and a full-symptom episode that built up slowly now counts as confirmed (its weight is still open between Teams 1 and 3).
+- **Emergency step:** rebuilt as section 5.3 describes.
+- **Test round 1** (`harness/round1.py`, `tools/run_round1.py`): split, tune, freeze, test once (docs/TESTING.md).
 
 ## 6. What is not in this draft
 

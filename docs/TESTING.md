@@ -112,6 +112,35 @@ python tools/run_lab_round.py datasets.json --out results
 
 Also reported: stress tasks still caught with the rules on, by onset type, and the share of stress-task minutes marked unknown with 5 of 6 against 4 of 6 (keep 5 of 6 unless it drops more than 20% of stress-task openings, Team 3 14.3). Results go in `results.json` as `T11_shape` rows and in `summary.md`.
 
+## Test round 1 (Phase B day 6, Jan 1; Team 3 doc 15.6 and 15.7)
+
+`tools/run_round1.py` runs round 1 on your own laptop, from the same datasets.json as above (add `stress_predict` if you have it). It has three steps, and the order matters:
+
+```
+python tools/run_round1.py datasets.json --check
+python tools/run_round1.py datasets.json --stage tune
+git add results/round1/frozen.json && git commit -m "Round 1: frozen config"
+python tools/run_round1.py datasets.json --stage test
+```
+
+1. **Split.** WESAD and PPG-DaLiA people are split with a fixed seed into 8 tuning and 7 test people each; `split.json` lists them.
+2. **Tune** on the tuning people only, over 54 settings: fast-rise limit 5, 10 or 15 min; a minute agrees with 4 or 5 of its 6 parts; skin conductance off, veto or require; slow-rise margin +3, +5 or +8 bpm. The choice: pass R3 and R6, then remove the most look-alike openings; on a tie, hold back fewer offers. The choice is written to `frozen.json` with its config hash; commit it before testing.
+3. **Test once** on the test people and Test B (Stress-Predict, BIG IDEAs, ADARP; nurse and exam reported only). It refuses to run without `frozen.json`, with a changed config, or a second time unless `--retest`, which the results record.
+
+| Mark | What it checks | Fail mark (Team 3 placeholders) |
+|---|---|---|
+| R3 | stress-task openings kept with the rules on, only for WESAD people whose own anxiety score rose after the stress task and tasks with 1 h of recording before them; Stress-Predict the same way | under 80% (70% with the veto); under 10 openings is too few to judge |
+| R4 | look-alike openings (exercise, known arousal) removed; lunch on its own line by motion grade | under 30% |
+| R6 | safety flags identical rules off and on, and movement always cancels a countdown | any difference |
+| R7 | minutes the rules trust that are over 10 bpm off the chest ECG | over 5% |
+| test vs tuning | the test share against the tuning share, R3 and R4 | more than 15 points below |
+
+The five label groups (calm rest, lab stress, exercise, known arousal, unknown) are in `round1.DEFAULT_LABEL_GROUPS`; `--groups file.json` changes them. The fail marks are in `round1.ROUND1_LIMITS`; `--limits file.json` changes them. Openings less than 30 minutes apart count once. Offers are counted in calm rest, exercise and known arousal; driving and working are listed, not counted. Every share has a 95% interval, every count has a row per person and per dataset, and when one person makes more than half the openings the result is also given without them. `summary.md` puts the marks side by side; `test.json` has everything.
+
+Two things to know before the first run:
+- WESAD's stress task often starts less than an hour into the recording, so the 1-hour history rule may leave too few judged stress openings, and then no setting passes R3 and nothing is frozen. The harness says so. Team 3 can change `history_s` in a limits file, or you can pass `--allow-unjudged-r3`, which chooses on R6 and R4 only and writes that into `frozen.json` and the results.
+- The WESAD anxiety score reverses items 1, 4 and 6 (at ease, relaxed, pleasant). That is the developers' reading of the readme; Team 1 to check.
+
 ## Chest-strap ECG reference (Pan-Tompkins inputs, Dec 31)
 
 When the pilot adds a chest-strap ECG as the reference for wrist beats, Teams 2 and 3 recommend a modern detector (NeuroKit's, the UNSW detector or Pan-Tompkins++) rather than plain Pan-Tompkins, which scores under 80% F1 on noisy ECG. The harness's own ECG reference for WESAD is unchanged. The new beat rules (lockout, second hump, second look, signal-to-noise) are tested on synthetic data only (`tests/test_pan_tompkins.py`).
