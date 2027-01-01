@@ -421,7 +421,13 @@ class ClosedLoop:
         counted = any(x.confirmed or (x.level_note or "").startswith(("confirmed", "waiting for the day"))
                       for x in self.label_log.same_episode(lab))
         lab._two_candidates = two_candidates
-        self.level_rules.consider(lab, rise, two_candidates=two_candidates, already_counted=counted, auto=auto)
+        onset, unclear = None, False
+        if self.cfg.shape.rise_slope and lab.choice == "sudden_fear":
+            # Team 3 (Jan 1): fast or slow comes from heart rate only
+            prof = self.shape.profile(lab.episode_t, self.two_check.gate_window_s, self.actions.resting_hr)
+            onset, unclear = prof.onset, bool(prof.drift_held)
+        self.level_rules.consider(lab, rise, two_candidates=two_candidates, already_counted=counted, auto=auto,
+                                  onset=onset, onset_unclear=unclear)
         self._after_level_rules(lab)
 
     def _after_level_rules(self, lab) -> None:
@@ -488,7 +494,8 @@ class ClosedLoop:
         lab = self.label_log.add_symptoms(label_id, answers)
         counted = any(x.confirmed for x in self.label_log.same_episode(lab))
         if not lab.confirmed:
-            self.level_rules.consider(lab, lab.rise_bpm, two_candidates=getattr(lab, "_two_candidates", False),
+            self.level_rules.consider(lab, lab.rise_bpm, onset=lab.onset_kind, onset_unclear=lab.onset_unclear,
+                                      two_candidates=getattr(lab, "_two_candidates", False),
                                       already_counted=counted)
             self._after_level_rules(lab)
         return self.label_log.safety_line(lab)
@@ -605,7 +612,7 @@ class ClosedLoop:
             self.symptoms_for_evening.append(lab)
             out = [Action(Command.PHONE_MESSAGE, {"message_id": "live_tap_logged", "label_id": lab.id})]
             if not self.actions.pacer.running:
-                out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing",
+                out.append(Action(Command.PHONE_OFFER_BREATHING, {"message_id": "offer_breathing_tap",
                                                                    "reason": "panic_tap"}))
             return out
         return self.label_log.symptom_questions(lab)

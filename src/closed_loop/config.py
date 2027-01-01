@@ -336,7 +336,9 @@ class AdaptiveConfig:
     weight_live: float = 0.125  # a live tap
     weight_evening: float = 0.0625  # an evening answer
     max_delay_h: float = 36.0
-    panic_min_symptoms: int = 4  # with a "yes" to building up within about 10 minutes
+    panic_min_symptoms: int = 4
+    slow_building_counts: bool = True  # Team 1 and Team 3 (Jan 1): a full-symptom episode without a fast build-up is confirmed
+    slow_building_weight: str = "same"  # "same" as a fast episode (Team 3) or "evening" (Team 1: 1/16)
     one_move_per_day: bool = True
     ordinary_from_auto: bool = False  # Team 1 counts passive context; Team 3 Dec 31 said wearer labels only
     episode_merge_s: float = 1800.0
@@ -758,7 +760,9 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'adaptive.weight_live': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: a live tap moves a level by 1/8"),
     'adaptive.weight_evening': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an evening answer moves it by 1/16"),
     'adaptive.max_delay_h': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): ignore answers older than about 36 hours for level updates'),
-    'adaptive.panic_min_symptoms': ('team-default', "Team 3 doc section 14.5 (Dec 31), settling Team 1's day 5 guards: an episode with fewer than 4 symptoms, or no fast build-up, moves neither level"),
+    'adaptive.panic_min_symptoms': ('team-default', "Team 3 doc section 14.5 (Dec 31) and Team 1/Team 3 (Jan 1): an episode with fewer than 4 symptoms moves neither level"),
+    'adaptive.slow_building_counts': ('team-default', "Team 1 day 6 and Team 3 conditions (Jan 1): a full-symptom episode the wearer confirms counts even without a fast build-up; fast or slow is read from heart rate only"),
+    'adaptive.slow_building_weight': ('needs-review', "Team 3 (Jan 1): a slow-building episode moves the episode level the same as a fast one; Team 1 asked for the evening weight (1/16). 'same' until they agree"),
     'adaptive.one_move_per_day': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): each level moves at most once a day (bad-day drift)'),
     'adaptive.ordinary_from_auto': ('needs-review', "Team 1 day 5 counts passive context (rises with steps) for the ordinary level; Team 3 on Dec 31 said only the wearer's own labels move the levels. Off until they agree"),
     'adaptive.episode_merge_s': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): a live tap and an evening moment within 30 min are one episode'),

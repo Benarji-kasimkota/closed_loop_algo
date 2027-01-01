@@ -266,9 +266,12 @@ def test_episode_level_moves_only_on_full_symptom_panic():
     limited = lab("sudden_fear", built_fast=True, n_sym=3)
     r.consider(limited, 30.0)
     assert r.levels.episode is None and not limited.confirmed and "fewer than 4" in limited.level_note
+    # Team 1 and Team 3 (Jan 1): a slow-building full-symptom episode now counts; with the
+    # setting off it moves nothing, as on day 5
+    off = rules(slow_building_counts=False)
     slow = lab("sudden_fear", built_fast=False, n_sym=6)
-    r.consider(slow, 30.0)
-    assert r.levels.episode is None
+    off.consider(slow, 30.0)
+    assert off.levels.episode is None and not slow.confirmed
     full = lab("sudden_fear", built_fast=True, n_sym=4, day=1)
     r.consider(full, 30.0)
     assert full.confirmed and r.levels.episode == 30.0 and r.levels.episode_days == {1}

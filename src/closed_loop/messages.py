@@ -2,7 +2,8 @@
 
 Rules (Team 3 6.7, Team 1 design cautions):
   * Describe, never diagnose: say what the watch sees, never "you're having a
-    panic attack". The word "panic" never appears in anything the wearer sees.
+    panic attack". The watch never says what it thinks a moment was; "panic"
+    appears only as a choice the wearer picks (Team 1, Jan 1).
   * Never reassure that symptoms are harmless: a heart attack shares panic's
     chemistry and symptoms (Little 1986, Slavikova 2007, Fieraru 2026).
   * Calm, action-first wording: alarm-style alerts raised anxiety and skin
@@ -19,6 +20,8 @@ draft for Team 1 to review.
 
 MESSAGES: dict[str, str] = {
     "offer_breathing": "Your body seems a bit keyed up. Want to breathe slowly with me for a few minutes?",
+    # Team 1 day 6 (Jan 1): after the wearer's own panic tap the offer names no body state
+    "offer_breathing_tap": "Want to breathe slowly with me for a few minutes?",
     "pacer_started": "Let's breathe slowly together. Follow the gentle pulses on your wrist.",
     "check_in": "How are you right now?",
     "red_flag_chest_pain": "Do you have any chest pain or pressure?",
@@ -70,7 +73,9 @@ MESSAGES: dict[str, str] = {
     "symptom_built_fast": "Did it build up to its worst within about 10 minutes?",
     "symptom_list": "What did you feel? Tap any.",
     "symptom_strength": "At its worst, how strong? 0 to 10",
-    "symptom_safety_line": "If this happens again with chest pain, fainting or trouble breathing, call 9-1-1.",
+    # Team 1 day 6 (Jan 1): said for now as well as next time
+    "symptom_safety_line": ("Chest pain, fainting or trouble breathing can have other causes. If you have any of them "
+                            "now, call 9-1-1. If they come back, call 9-1-1 then too."),
     "body_detail": "What was it? (You can skip this.)",
     # Team 1 day 5: the one-tap live label (a long-press on the watch)
     "live_tap_logged": "Logged. When did it start?",
@@ -121,7 +126,9 @@ PANIC_SYMPTOMS = (
     ("tingling", "Tingling or numb"), ("unreal", "Feeling unreal"), ("control", "Fear of losing control"),
     ("dying", "Fear of dying"), ("choking", "Choking"), ("nausea", "Nausea"),
 )
-SAFETY_LINE_SYMPTOMS = ("chest", "breath", "choking")
+# Team 1 day 6 (Jan 1): outside the 13 DSM-5 items, never counted toward 4, but it gets the safety line
+EXTRA_SYMPTOMS = (("fainted", "Fainted or nearly fainted"),)
+SAFETY_LINE_SYMPTOMS = ("chest", "breath", "choking", "fainted")
 
 # Asked after a "Panic or sudden fear" answer (Team 1 day 5); every one can be skipped.
 SYMPTOM_QUESTIONS = (

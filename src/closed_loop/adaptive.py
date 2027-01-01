@@ -20,15 +20,21 @@ carries that idea from beats to episodes, per person:
 
 Team 1 day 5 and Team 3 14.5 (Dec 31): ``LevelRules`` decides which labels move a level.
 
-* The episode (panic) level moves only on a full-symptom panic label: "Panic or sudden fear",
-  a "yes" to building up within about 10 minutes, and at least 4 symptoms. Fewer than 4
-  symptoms keeps the record and moves neither level.
+* The episode (panic) level moves only on a full-symptom panic label: "Panic or sudden fear"
+  and at least 4 symptoms. Fewer than 4 symptoms keeps the record and moves neither level.
+* Slow-building episodes (Team 1 and Team 3, Jan 1; ``slow_building_counts``): a full-symptom
+  label without a "yes" to building up fast is confirmed too. Whether it was fast or slow comes
+  from heart rate only (the rise-slope rule's onset: rise time over the person's limit, or a
+  plateau), never from the wearer's own answer. It moves the episode level like a fast one
+  (``slow_building_weight`` "same"; Team 1 asked for the evening weight, "evening"), counts in
+  the gate report and widens the per-person limit. An episode the drift guard held is
+  "confirmed, onset unclear": logged, moves no level and does not widen the limit.
 * The ordinary level learns only from days confirmed with no episode: "Nothing I noticed"
   and "Something physical" answers wait until their day closes, and move it only if that
   day had no panic label. Passive context (rises with steps) counts only if
   ``ordinary_from_auto`` is on (Team 1 counts it; Team 3 said wearer labels only).
-* "Stress or worry" moves neither level (at a panic-sized rise it is asked again in the
-  weekly look). "Don't remember" moves nothing and does not count as a calm day.
+* "Stress or worry" moves neither level; at a panic-sized rise the label is kept as a record
+  (Team 1, Jan 1: no weekly look). "Don't remember" moves nothing and does not count as a calm day.
 * A live tap moves a level by 1/8, an evening answer by 1/16; answers older than 36 h,
   low-confidence answers (under about 1 s a screen), a second label of the same episode and a
   near-miss where two rises fit the wearer's start time move nothing.
@@ -174,9 +180,10 @@ class LevelRules:
         return text
 
     def consider(self, lab, rise: float | None, *, two_candidates: bool = False, already_counted: bool = False,
-                 auto: bool = False) -> str:
+                 auto: bool = False, onset: str | None = None, onset_unclear: bool = False) -> str:
         """One label. Returns what it did to the levels. A panic label is considered again once its
-        symptom answers arrive."""
+        symptom answers arrive. onset is the heart-rate onset from the rise-slope rule (fast, slow,
+        plateau, not_judged) or None; onset_unclear is True when the drift guard held the window."""
         c = self.cfg
         if lab.choice == "sudden_fear" and lab.day is not None:
             self.panic_days.add(lab.day)
@@ -187,8 +194,12 @@ class LevelRules:
             return self._note(lab, "don't remember: moves nothing and is not a calm day")
         if lab.low_confidence:
             return self._note(lab, "answered too fast: low confidence, moves nothing")
-        if lab.choice == "sudden_fear" and lab.built_fast is True and (lab.symptom_count or 0) >= c.panic_min_symptoms:
+        full = lab.choice == "sudden_fear" and (lab.symptom_count or 0) >= c.panic_min_symptoms
+        if onset is not None:
+            lab.onset_kind = onset  # from heart rate only, never from the wearer's answer (Team 3, Jan 1)
+        if full and (lab.built_fast is True or c.slow_building_counts):
             lab.confirmed = True  # a full-symptom episode, whether or not a rise was measured
+            lab.onset_unclear = bool(onset_unclear)
             if lab.day is not None:
                 self.levels.episode_days.add(lab.day)
         if already_counted:
@@ -202,19 +213,26 @@ class LevelRules:
             return self._note(lab, f"answered more than {c.max_delay_h:g} h later: moves nothing")
         if lab.choice == "stress":
             if self.levels.episode is not None and rise >= self.levels.episode:
-                return self._note(lab, "stress at a panic-sized rise: moves neither level; ask again in the weekly look")
+                return self._note(lab, "stress at a panic-sized rise: moves neither level; kept as a record")
             return self._note(lab, "stress or worry: moves neither level")
         if lab.choice == "sudden_fear":
             if lab.built_fast is None and lab.symptom_count is None:
                 return self._note(lab, "waiting for the symptom answers")
-            if lab.built_fast is not True or (lab.symptom_count or 0) < c.panic_min_symptoms:
-                return self._note(lab, f"limited-symptom or slow-building: fewer than {c.panic_min_symptoms} symptoms "
-                                       "or no fast build-up, moves neither level")
+            if (lab.symptom_count or 0) < c.panic_min_symptoms:
+                return self._note(lab, f"limited-symptom: fewer than {c.panic_min_symptoms} symptoms, moves neither level")
+            slow = lab.built_fast is not True
+            if slow and not c.slow_building_counts:
+                return self._note(lab, "slow-building: no fast build-up and slow_building_counts is off, moves neither level")
+            if lab.onset_unclear:
+                return self._note(lab, "confirmed, onset unclear: the drift guard held the window, moves no level")
             if c.one_move_per_day and self.moved.get("episode") == lab.day:
                 return self._note(lab, "confirmed; the episode level already moved today")
+            if slow and c.slow_building_weight == "evening":
+                w = min(w, c.weight_evening)
             self.levels.update("sudden_fear", rise, w, lab.day)
             self.moved["episode"] = lab.day
-            return self._note(lab, f"confirmed episode: episode level moved by {w:g}")
+            kind = lab.onset_kind or "onset not timed"
+            return self._note(lab, f"confirmed episode ({kind}): episode level moved by {w:g}")
         if lab.choice in ORDINARY_CHOICES:
             if lab.day in self.panic_days:
                 return self._note(lab, "a panic label on the same day: does not teach the ordinary level")
@@ -261,5 +279,15 @@ def gate_report(labels, cfg: AdaptiveConfig) -> dict:
         verdict = "the heart-rate gate opened on most days with a confirmed episode"
     else:
         verdict = "the heart-rate gate missed most days with a confirmed episode; heart rate may not show this person's episodes"
+    # Team 1 and Team 3 (Jan 1): the pilot reports the catch rate by heart-rate onset type
+    by_onset: dict = {}
+    for x in conf:
+        kind = "onset_unclear" if getattr(x, "onset_unclear", False) else (getattr(x, "onset_kind", None) or "not_timed")
+        kind = "no_rise" if kind == "plateau" else kind
+        d = by_onset.setdefault(kind, {"episodes": 0, "gate_opened": 0})
+        d["episodes"] += 1
+        d["gate_opened"] += int(bool(x.gate_opened))
+    for d in by_onset.values():
+        d["catch_rate"] = d["gate_opened"] / d["episodes"]
     return {"confirmed_episode_days": n, "gate_opened_days": k, "share": share, "verdict": verdict,
-            "enough": n >= cfg.report_after}
+            "enough": n >= cfg.report_after, "by_onset": by_onset}

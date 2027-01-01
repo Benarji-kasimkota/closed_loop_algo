@@ -219,7 +219,7 @@ def test_pipeline_label_returns_symptom_questions_and_logs_the_source():
     loop.process_features(features(0.0, P, rng))
     acts = loop.label("sudden_fear", 50.0)
     # Team 1 day 5: a panic tap offers the pacer at once; its symptoms wait for the evening
-    assert [a.params["message_id"] for a in acts] == ["live_tap_logged", "offer_breathing"]
+    assert [a.params["message_id"] for a in acts] == ["live_tap_logged", "offer_breathing_tap"]
     assert loop.label_log.labels[-1].source == "after_episode" and loop.symptoms_for_evening
     now_cfg = replace(Config(), labels=replace(Config().labels, symptoms_in_evening=False))
     assert len(ClosedLoop(now_cfg).label("sudden_fear", 50.0)) == 3
