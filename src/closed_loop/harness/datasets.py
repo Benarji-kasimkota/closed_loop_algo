@@ -469,8 +469,9 @@ def load_exam(root: str | Path) -> list[Recording]:
 
 
 # ---------------------------------------------------------------- Stress-Predict (Team 3 15.6, Jan 1)
-STRESS_PREDICT_NOTE = ("task windows read from the tags file as start/end pairs in time order; check against the "
-                       "dataset's readme on the first run")
+STRESS_PREDICT_NOTE = ("task windows read from the tags file as start/end pairs in time order (Stroop, interview, "
+                       "hyperventilation); check against the dataset's readme on the first run")
+STRESS_PREDICT_TASKS = ("stroop", "interview", "hyperventilation")  # Team 2 17.3 and Team 3 16.4, Jan 2
 
 
 def _stress_predict_tags(folder: Path, subject: str) -> list[float]:
@@ -533,18 +534,26 @@ def load_stress_predict(root: str | Path, utc_offset_h: float | None = None) -> 
             temp = t.ravel() if t.size and tfs > 0 else None
         tags = [t - b0 for t in _stress_predict_tags(person, subject)]
         segs = []
-        for i in range(0, len(tags) - 1, 2):
-            if tags[i + 1] > tags[i]:
-                segs.append((tags[i], tags[i + 1], "stress_task"))
+        # Team 2 sensing 17.3 (Jan 2): the protocol has three tasks (Stroop, interview,
+        # hyperventilation), so six presses. Pair them only when there are exactly six: a missed
+        # or extra press would shift every task after it, so with any other count no task is labelled.
+        if len(tags) == len(STRESS_PREDICT_TASKS) * 2:
+            for i, name in enumerate(STRESS_PREDICT_TASKS):
+                a, b = tags[2 * i], tags[2 * i + 1]
+                if b > a:
+                    segs.append((a, b, name))
+        elif tags:
+            notes.append(f"expected {len(STRESS_PREDICT_TASKS) * 2} tag presses, found {len(tags)}: "
+                         "tasks not labelled, the whole recording is unlabelled")
         dur = len(bvp) / MODEL_BVP_FS
         rest, prev = [], 0.0
         for a, b, _ in segs:
             if a > prev:
                 rest.append((prev, a, "rest"))
             prev = b
-        if prev < dur:
+        if segs and prev < dur:
             rest.append((prev, dur, "rest"))
-        if not segs:
+        if not tags:
             notes.append("no tags found: the whole recording is unlabelled")
         rec = Recording("Stress-Predict", subject, bvp, MODEL_BVP_FS, acc, MODEL_ACC_FS, eda, efs or 4.0,
                         temp, tfs or 4.0, segments=sorted(segs + rest), start_unix=b0, notes=notes)

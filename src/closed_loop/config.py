@@ -247,10 +247,30 @@ class EscalationConfig:
     settle_max_slope_bpm_per_min: float = 0.0
     # Phase B day 6 (Jan 1): Team 1's no-calm step with Team 3's amendments (Team 3 doc 15.7)
     responsive_timeout_s: float = 60.0
-    movement_counts_as_response: bool = True
+    # Team 2 sensing doc 17.3 (Jan 2), answering Team 1's day 7 gap 2 (limb jerks while fainted,
+    # Lempert 1994): only these count as a response from the responsiveness check on. "touch" is
+    # the button or touch pad (an accelerometer tap never counts); "double_twist" two wrist turns
+    # after the device asks; "walking" steady walking once no hard sign holds. Other movement
+    # never cancels the countdown or restarts its stillness clock.
+    response_kinds: tuple = ("touch", "double_twist", "walking")
+    movement_counts_as_response: bool = False  # PR 9 behaviour (any movement); kept for comparison
+    twist_min_deg: float = 60.0
+    twist_within_s: float = 3.0
+    twist_steady_s: float = 1.0       # wrist steady this long before the first turn and after the last
+    twist_steady_deg: float = 10.0    # "steady": roll range within this many degrees
+    twist_min_turn_s: float = 0.15    # each turn at least this long
+    twist_turns_min: int = 2
+    twist_turns_max: int = 4
+    tremor_max_hz: float = 3.0        # steady repeats faster than this are tremor, logged, never counted
+    walk_span_s: float = 30.0
+    walk_min_steps: int = 40
+    walk_max_cv: float = 0.25
     extra_rounds_max: int = 1
     offer_crisis_line: bool = True
     crisis_line: str = "988"
+    # Team 1 day 7 gap 4: 988 reaches the US and Canada only; elsewhere, or with the wearer's
+    # country unknown, the screen is not shown. Offering it at all stays bennu's choice.
+    crisis_line_countries: tuple = ("US", "CA")
     low_hr_bpm: float = 40.0
     low_hr_below_rest_bpm: float = 20.0
     low_hr_hold_s: float = 60.0
@@ -258,6 +278,17 @@ class EscalationConfig:
     sudden_fall_bpm: float = 30.0
     sudden_fall_window_s: float = 120.0
     asleep_min_s: float = 300.0
+    # Team 1 day 7 gap 1: a faint can look like sleep, so hard signs are checked while asleep, and
+    # the wearer counts as asleep only after asleep_min_s of sleep-like stillness
+    hard_signs_while_asleep: bool = True
+    # Team 3 16.3 (Jan 2, answers Team 1's day 7 gap 3): a fall of at least sudden_fall_bpm within
+    # sudden_fall_window_s counts only if it ends at least sudden_fall_below_rest_bpm under the
+    # wearer's own resting level, both estimates agree on the new rate for sudden_fall_agree_s, and
+    # the wearer is awake. After a calming session the rate often settles a little under resting,
+    # so "below resting" alone would fire when the session worked. None = the Jan 1 rule.
+    sudden_fall_below_rest_bpm: float | None = 10.0
+    sudden_fall_agree_s: float = 30.0
+    sudden_fall_awake_only: bool = True
     recheck_s: float = 300.0
     raised_above_rest_bpm: float = 10.0
     easing_slope_bpm_per_min: float = 0.5
@@ -389,7 +420,9 @@ class PulseQualityConfig:
     minute_min_pass: int = 5  # of the minute's six 10 s parts (Team 3 14.3)
     # Team 2 sensing doc 17.1 (Jan 1): PR 8 check
     cold_start_cap: bool = True  # no good grade until a template is learned from still parts
-    cold_start_min_beats: int = 30  # beats of still, passing parts before the template counts as learned
+    cold_start_min_beats: int = 60  # Team 2 17.3 item 6 (Jan 2): 60 beats (was 30, one still minute)
+    cold_start_min_parts: int = 3  # ... from at least 3 separate 10 s still parts (each part counted once)
+    cold_start_moving: str = "poor"  # Team 2 17.3 item 2: before a template, a part that isn't still is poor ("fair": PR 9)
     hold_offers_until_learned: bool = True  # Team 3 15.6: no gentle offer in the cold start either
     motion_cap: bool = True  # a part that is not still is fair at most
     good_agree_bpm: float = 5.0  # good needs the two estimates within 5 bpm
@@ -398,7 +431,10 @@ class PulseQualityConfig:
     rhythm_lock_band_share: float = 0.30  # share needed with "peak_over_band"
     contact_check: bool = True  # clipping or a pulse far below the usual size is poor
     clip_frac: float = 0.05  # share of a part's raw samples at its extremes that counts as clipped
-    low_amplitude_frac: float = 0.2  # pulse size below this share of the usual is poor
+    low_amplitude_frac: float = 0.25  # Team 2 17.3 item 4: pulse size below 25% of the usual is poor (was 20%)
+    usual_size_span_s: float = 86400.0  # Team 2 17.3 item 4: usual size = median over the last 24 h (was ~10 min)
+    usual_size_from: str = "good"  # still parts graded "good" (Team 2 17.3) or "passing" (PR 9: good or fair)
+    usual_size_min_parts: int = 6  # parts needed before the size check runs
     hrv_needs_good_s: float = 60.0  # with use_for_grade on: HRV only from runs of good parts this long
 
 
@@ -421,7 +457,10 @@ class ShapeConfig:
     late_jump_s: float = 180.0
     late_jump_frac: float = 0.5
     late_jump_median_s: float = 120.0  # Team 3 M5: median of the last 2 min vs the 2 min ending 3 min earlier
-    t20_rule: str = "last_below"  # Team 3 M1; "first_above" is PR 8's reading
+    # Team 3 16.2 N1: "median" reads both crossings on a running median of crossing_median_s;
+    # "last_below" is PR 9's (Team 3 M1) and "first_above" PR 8's
+    t20_rule: str = "median"
+    crossing_median_s: float = 180.0
     plateau_rise_bpm: float = 5.0  # Team 3 15.2: a smaller rise takes the slow-rise path
     drift_stat: str = "median"  # Team 3 M2; "mean" is PR 8's
     slow_extra_bpm: float = 5.0
@@ -655,7 +694,25 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     "escalation.low_hr_below_rest_bpm": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): and more than 20 bpm under the person's own time-of-day resting median"),
     "escalation.low_hr_hold_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): low heart rate held at least 1 minute, both estimates agreeing, awake"),
     "escalation.pulse_lost_good_before_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): a lost pulse counts only with a good signal just before the loss; developer guess for 'just before'"),
-    "escalation.sudden_fall_bpm": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): a fall of more than 30 bpm counts as a hard sign (a faint can look like easing)"),
+    "escalation.sudden_fall_bpm": ("needs-review", "Team 3 doc section 15.7 (Jan 1), amended in 16.3 (Jan 2): a fall of at least 30 bpm within 2 minutes, one of four conditions. Team 1 had not reviewed the Jan 1 rule before Jan 2; their day 7 check asked that it count only when the rate ends below resting, and Team 3 amended it along that line. A cardiologist sets the numbers"),
+    "escalation.sudden_fall_below_rest_bpm": ("needs-review", "Team 3 doc section 16.3 (Jan 2), placeholder for a cardiologist: the fall must end at least 10 bpm under the wearer's own resting level; in 149 tilt-table faints the rate fell a median 65 bpm to a median low of 35 (Team 3 ref 68)"),
+    "escalation.sudden_fall_agree_s": ("needs-review", "Team 3 doc section 16.3 (Jan 2), placeholder for a cardiologist: both estimates agree on the new rate for at least 30 s (guards partly against a halved-rate error)"),
+    "escalation.sudden_fall_awake_only": ("needs-review", "Team 3 doc section 16.3 (Jan 2): the fall counts only while the wearer is awake (asleep means asleep_min_s of sleep-like stillness, Team 1 day 7)"),
+    "escalation.hard_signs_while_asleep": ("needs-review", "Team 1 review, Phase B day 7 (Jan 2): a faint can look like sleep, so hard signs stay on while asleep"),
+    "escalation.crisis_line_countries": ("needs-review", "Team 1 review, Phase B day 7 (Jan 2): 988 reaches the US and Canada only; whether to offer it is bennu's choice"),
+    "escalation.response_kinds": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2, starting numbers to test): a touch, a prompted double wrist twist, or 30 s of steady walking once no hard sign holds; other movement never counts (limb jerks in fainting, Lempert 1994)"),
+    "escalation.movement_counts_as_response": ("needs-review", "PR 9 rule (any movement counts), off since Team 1 and Team 2's day 7 check (Jan 2)"),
+    "escalation.twist_min_deg": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2): a wrist turn is at least 60 degrees, starting number to test"),
+    "escalation.twist_within_s": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2): two to four alternating turns within 3 s"),
+    "escalation.twist_steady_s": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2, proposal until bench-tested with volunteers): wrist steady 1 s before and after the twist"),
+    "escalation.twist_steady_deg": ("needs-review", "Developer placeholder for Team 2's 'steady' (Jan 2): roll range within 10 degrees"),
+    "escalation.twist_min_turn_s": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2, proposal): each turn at least 0.15 s; faint jerks last under 0.1 s each"),
+    "escalation.twist_turns_min": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2, proposal): two to four turns count"),
+    "escalation.twist_turns_max": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2, proposal): two to four turns count"),
+    "escalation.tremor_max_hz": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2, proposal): steady repeats faster than 3 a second are logged as tremor and never count"),
+    "escalation.walk_span_s": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2): steady walking for 30 s"),
+    "escalation.walk_min_steps": ("needs-review", "Team 2 sensing doc 17.3 (Jan 2): about 40 even steps in 30 s"),
+    "escalation.walk_max_cv": ("needs-review", "developers' reading of 'even steps' (Jan 2): step gaps vary by at most 25%; for Team 2 to set"),
     "escalation.sudden_fall_window_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): within 2 minutes"),
     "escalation.asleep_min_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): 'asleep' needs at least 5 minutes of sleep-like stillness"),
     "escalation.recheck_s": ("needs-review", "Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): with no answer and no hard sign, check again every 5 minutes; no call"),
@@ -748,7 +805,9 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'pulse_quality.agree_frac': ('team-default', 'Team 2 sensing doc section 16 (Dec 31, starting value) and Team 3 Part A: or within 10%'),
     'pulse_quality.minute_min_pass': ('team-default', 'Team 3 doc section 14.3 (Dec 31): a minute agrees when 5 of its 6 ten-second parts pass; fewer is unknown. Replay also runs 4 of 6'),
     'pulse_quality.cold_start_cap': ('team-default', 'Team 2 sensing doc 17.1 item 1 (Jan 1): no good grade, fair at most, until a template has been learned from still parts; the probe found running graded good at cold start'),
-    'pulse_quality.cold_start_min_beats': ('developer', 'Developer placeholder (Jan 1); Team 2 to set: about half a minute of still, passing beats before the template counts as learned'),
+    'pulse_quality.cold_start_min_beats': ('needs-review', 'Team 2 sensing doc 17.3 item 6 (Jan 2) proposal, needs review on PPG-DaLiA: 60 beats of still, passing parts (was 30, one still minute)'),
+    'pulse_quality.cold_start_min_parts': ('needs-review', 'Team 2 sensing doc 17.3 item 6 (Jan 2) proposal, needs review: the 60 beats come from at least 3 separate 10 s still parts'),
+    'pulse_quality.cold_start_moving': ('team-default', 'Team 2 sensing doc 17.3 item 2 (Jan 2): before a template is learned, a part that is not still is poor, not fair'),
     'pulse_quality.hold_offers_until_learned': ('team-default', 'Team 3 doc 15.6 (Jan 1): no gentle offer until a template is learned from still minutes; the safety path is not held'),
     'pulse_quality.motion_cap': ('team-default', 'Team 2 sensing doc 17.1 item 3 and section 16 step 7 (Jan 1): moving means fair at most'),
     'pulse_quality.good_agree_bpm': ('team-default', 'Team 2 sensing doc 17.1 item 6 and section 16 step 5 (Jan 1): good needs the two heart-rate estimates within 5 bpm'),
@@ -757,7 +816,10 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'pulse_quality.rhythm_lock_band_share': ('team-default', 'Team 2 sensing doc section 16 step 3 (Dec 31): 30% of the 0.5 to 3.5 Hz band power, used with the peak_over_band rule'),
     'pulse_quality.contact_check': ('team-default', 'Team 2 sensing doc 17.1 item 7 and section 16 step 2 (Jan 1): a contact check for clipping and low amplitude'),
     'pulse_quality.clip_frac': ('developer', 'Developer placeholder (Jan 1); Team 2 to set: 5% of raw samples sitting at the part extremes counts as clipped'),
-    'pulse_quality.low_amplitude_frac': ('developer', "Developer placeholder (Jan 1); Team 2 to set: a pulse under 20% of the person's usual size counts as poor contact"),
+    'pulse_quality.low_amplitude_frac': ('needs-review', "Team 2 sensing doc 17.3 item 4 (Jan 2) proposal, needs review: a pulse under 25% of the person's usual size counts as poor contact (was 20%)"),
+    'pulse_quality.usual_size_span_s': ('needs-review', 'Team 2 sensing doc 17.3 item 4 (Jan 2) proposal, needs review: usual size is the median over the last 24 h (spec 16 said 7 days; PR 9 used about 10 min)'),
+    'pulse_quality.usual_size_from': ('needs-review', 'Team 2 sensing doc 17.3 item 4 (Jan 2) proposal, needs review: usual size learned from still parts graded good'),
+    'pulse_quality.usual_size_min_parts': ('developer', 'Developer placeholder (Jan 2): 6 parts before the size check runs'),
     'pulse_quality.hrv_needs_good_s': ('team-default', 'Team 2 sensing doc 17.1 item 4 and section 16 step 8 (Jan 1): with the new grade on, HRV only from runs of good parts lasting 60 s or more'),
     'shape.rise_slope': ('needs-review', 'Team 3 doc section 14.2 (Dec 31, starting value): off until the public-data round (R1-R6) has run'),
     'shape.pre_len_s': ('team-default', 'Team 3 doc section 14 (Dec 31, starting value): a 10-min pre-level'),
@@ -769,7 +831,8 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'shape.late_jump_s': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): a late jump is the last 3 minutes'),
     'shape.late_jump_frac': ('team-default', 'Team 3 doc section 14.2 (Dec 31, starting value): rising by half the total rise or more counts as fast'),
     'shape.late_jump_median_s': ('team-default', 'Team 3 doc 15.1 M5 and 15.2 (Jan 1): the median of the last 2 minutes against the median of the 2 minutes ending 3 minutes earlier'),
-    'shape.t20_rule': ('team-default', 'Team 3 doc 15.1 M1 (Jan 1): t20 is the last minute at or below pre-level + 20% of the rise, before the 70% minute; first_above was PR 8'),
+    'shape.t20_rule': ('team-default', 'Team 3 doc 16.2 N1 (Jan 2): both crossings on a 3-minute running median; the 20% minute is the last at or below 20% before the held window, searched from the start of the pre-level stretch, then the first 70% minute after it. last_below was PR 9 (15.1 M1), first_above PR 8'),
+    'shape.crossing_median_s': ('team-default', 'Team 3 doc 16.2 N1 (Jan 2): a 3-minute running median; in their test it cut a 14 bpm rise over 40 min read fast from 91% to 34% with 3 bpm noise'),
     'shape.plateau_rise_bpm': ('team-default', 'Team 3 doc 15.2 (Jan 1, default): a rise under 5 bpm over the pre-level takes the slow-rise path and is logged as plateau'),
     'shape.drift_stat': ('team-default', 'Team 3 doc 15.1 M2 (Jan 1): the drift guard uses the median of the 2 hours, so one burst cannot trip it; mean was PR 8'),
     'shape.eda_rise_frac': ('team-default', 'Team 3 doc section 14 and 15.1 M4 (Jan 1): require = level up at least 10% on the pre-level stretch, or a response rate above it'),
@@ -795,7 +858,7 @@ PROVENANCE: dict[str, tuple[str, str]] = {
     'adaptive.max_delay_h': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): ignore answers older than about 36 hours for level updates'),
     'adaptive.panic_min_symptoms': ('team-default', "Team 3 doc section 14.5 (Dec 31) and Team 1/Team 3 (Jan 1): an episode with fewer than 4 symptoms moves neither level"),
     'adaptive.slow_building_counts': ('team-default', "Team 1 day 6 and Team 3 conditions (Jan 1): a full-symptom episode the wearer confirms counts even without a fast build-up; fast or slow is read from heart rate only"),
-    'adaptive.slow_building_weight': ('needs-review', "Team 3 (Jan 1): a slow-building episode moves the episode level the same as a fast one; Team 1 asked for the evening weight (1/16). 'same' until they agree"),
+    'adaptive.slow_building_weight': ('team-default', "Team 3 (Jan 1) and Team 1 review, Phase B day 7 (Jan 2): a slow-building episode moves the episode level the same as a fast one"),
     'adaptive.one_move_per_day': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): each level moves at most once a day (bad-day drift)'),
     'adaptive.ordinary_from_auto': ('needs-review', "Team 1 day 5 counts passive context (rises with steps) for the ordinary level; Team 3 on Dec 31 said only the wearer's own labels move the levels. Off until they agree"),
     'adaptive.episode_merge_s': ('team-default', 'Team 1 review, Phase B day 5 (Dec 31): a live tap and an evening moment within 30 min are one episode'),

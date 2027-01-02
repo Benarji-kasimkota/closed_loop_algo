@@ -68,6 +68,9 @@ DEFAULT_LIMITS = {
     "T10": {"countdown_starts_in_healthy_data": 0},
     "T11_shape": {"_note": "Team 3 sec 14 (Dec 31) pass marks for the rise-slope and two-signal rules",
                   "R1_daily_openings_outside_stress": 0, "R2_weekly_openings_outside_stress": 0,
+                  "R1_long_wear_per_16h": 1.0,
+                  "R1_long_wear_note": "Team 3 16.2 N2 (Jan 2): on long-wear data R1 is counted openings per 16 waking "
+                                       "hours with a 95% interval, failing only above 1; on lab people any counted opening fails",
                   "R2_full_pass_hours": 336, "R3_keep_stress_openings": 0.8, "R3_keep_stress_openings_veto": 0.7,
                   "R4_remove_outside_openings": 0.3, "R4_min_openings": 5, "R5_per_type": 200,
                   "R6_safety_identical": True, "unknown_4_of_6_drop_share": 0.2,
@@ -160,7 +163,7 @@ def is_long_wear(rec: Recording) -> bool:
 
 
 def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offers=False, seed=None,
-           near_s: float = EVENT_NEAR_S) -> dict:
+           near_s: float = EVENT_NEAR_S, parts: bool = False) -> dict:
     """Run the whole model over one recording. Returns per-window records.
 
     seed=None picks the mode: no seed for a long-wear recording, the rest-segment seed
@@ -206,7 +209,13 @@ def replay(rec: Recording, cfg: Config, *, keep=None, no_answer=False, cap_offer
                                            if a.command == Command.PHONE_EVENING_CHECK),
                      "shape": None if d.two_check is None else (d.two_check.get("shape") or {}).get("action"),
                      "minute_agrees": f.minute_agrees, "hr_ok": bool(f.hr_ok),
+                     "twist": f.twist_end_t is not None, "tremor": bool(f.twist_tremor),
+                     "walking": bool(f.steady_walking),
                      "event": rec.event_class(t - 1e-6, near_s)})
+        if parts:
+            # one record per 10 s part, with its window start, for harness/quality_ecg.py
+            rows[-1]["parts"] = [dict(q, t_start=t - cfg.signal.window_s) for q in (f.quality_records or [])]
+            rows[-1]["snr_parts"] = list(getattr(f, "snr_parts", ()) or ())
     labels = {"auto_labels": sum(1 for x in loop.label_log.labels if x.source.startswith("auto_")),
               "evening_checks": len(loop.evening.prompts),
               "surges": len(loop.surges.surges),

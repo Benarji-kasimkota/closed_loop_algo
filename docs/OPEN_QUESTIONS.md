@@ -165,7 +165,7 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 4. A day's ordinary answers wait 36 h before they count, so a late panic answer can still cancel them. Is 36 h right?
 
 ### For Team 2 (Sensing and touch therapy)
-1. The quality records are written but do not set the grade until the PPG-DaLiA and WESAD comparison (each step alone, the accelerometer alone, the old SNR check). The comparison against the chest ECG is not built yet; it needs the ECG beats from the harness's T1. Should it come before or after the shape round?
+1. The quality records are written but do not set the grade until the PPG-DaLiA and WESAD comparison (each step alone, the accelerometer alone, the old SNR check). The comparison against the chest ECG is now built as a report in round 1's test stage (Jan 2, `harness/quality_ecg.py`); it changes no grade. Still for Team 2: once the counts are in, which steps should set the grade?
 2. On synthetic arm swing, at least half the parts are graded poor. Synthetic motion is simple; real wrist motion will be harder.
 
 ### For Team 3 (Algorithm)
@@ -196,3 +196,17 @@ Also to review: the 10-minute not-settling rule and the 30-minute firmer step, t
 2. **M8 and M9.** Built: the injected-rise grid runs in tuning under the flag and again on the frozen settings; the step check runs on the frozen settings.
 3. ~~Which gate preset should round 1 replay with?~~ Answered (Team 3 15.9, Jan 1): both, as two separate runs with their own tuning and frozen settings; R1 on the daily run, R2 on the weekly run, the rest side by side with no recommendation. Built.
 4. ~~Should the 40-minute climbs use a longer stretch?~~ Answered (Team 3 15.9, Jan 1): yes, the whole ramp, the held window and 10 quiet minutes before the ramp (about 80 minutes), never cut; scored with the usual slow-rise mark and reported as "longer than the rule's window". Built.
+
+## Day 7 (Jan 2)
+
+### For bennu and the clinicians
+1. The fast-fall sign (30 bpm in 2 min, ending 10 bpm below resting, 30 s of agreement, awake) and the other hard-sign numbers are placeholders for a cardiologist.
+2. The twist (two to four turns of 60 degrees within 3 s, steady 1 s before and after) is a proposal until bench-tested with volunteers.
+
+### For Team 2 (Sensing and touch therapy)
+1. **Clipping** is read from each part's own highest and lowest samples, not the sensor's limits. Once the board is chosen, should it use the sensor's full-scale values (17.3 item 5)?
+2. **Motion levels** are fixed numbers with no per-person quiet level, and the rhythm-lock share rule is still to tune on PPG-DaLiA (17.1, still open).
+3. **Twist details not built:** the twist starting at least 0.3 s after the prompt, most of the turning being about the forearm, and no further turn over 15 degrees afterwards. The built rule is stricter on the last (roll range within 10 degrees for 1 s). Build them, or leave them to the bench test?
+4. **"Separate" still parts** is read as three different 10 s parts. If it should mean three stretches with other parts between them, it needs a setting.
+5. **Long-wear openings by motion class.** Lunch is split by motion grade; long-wear openings are not yet. Wanted for round 1?
+

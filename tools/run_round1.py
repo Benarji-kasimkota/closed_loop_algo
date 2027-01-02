@@ -52,6 +52,7 @@ from closed_loop import __version__  # noqa: E402
 from closed_loop.config import Config  # noqa: E402
 from closed_loop.presets import GATE_PRESETS, apply_preset, get_preset  # noqa: E402
 from closed_loop.harness import round1, runner  # noqa: E402
+from closed_loop.harness.quality_ecg import quality_vs_ecg  # noqa: E402
 from closed_loop.harness.shape_round import shape_round  # noqa: E402
 from run_lab_round import SECONDS_PER_DATA_HOUR, _hms, load, read_plan  # noqa: E402
 
@@ -72,7 +73,8 @@ def _load(plan, names):
     return out
 
 
-def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict | None, rises: dict | None = None) -> str:
+def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict | None, rises: dict | None = None,
+               qe: dict | None = None) -> str:
     L = [f"# Test round 1", "", f"Model {__version__}.", ""]
     L.append("Split (fixed seed): " + "; ".join(f"{ds}: tune {len(v['tune'])}, test {len(v['test'])}"
                                               for ds, v in split.items()))
@@ -83,25 +85,52 @@ def summary_md(tune: dict | None, test: dict | None, split: dict, frozen: dict |
     for name, j in (("Tuning", tune), ("Test", test)):
         if not j:
             continue
-        L += ["", f"## {name}", "", "| set | R3 kept (judged) | R4 look-alikes removed | R6 | R7 off share | offers counted |",
-              "|---|---|---|---|---|---|"]
+        L += ["", f"## {name}", "", "| set | people | R1 counted openings | R3 kept (judged) | R4 look-alikes removed | "
+              "R6 | R7 off share | exercise coverage | hyperventilation openings off / on |",
+              "|---|---|---|---|---|---|---|---|---|"]
         for ds, v in j.items():
             r3, r4, r7 = v["R3"], v["R4"], v["R7"]
             r3s = ("not judged" if r3.get("status") else "too few to judge" if r3["too_few_to_judge"]
-                   else f"{r3['kept_share']:.0%} {r3['interval_95']}")
-            r4s = "too few to judge" if r4["too_few_to_judge"] else f"{r4['removed']:.0%} {r4['interval_95']}"
-            r7s = "no ECG" if r7["share_off"] is None else f"{r7['share_off']:.1%} ({'pass' if r7['pass'] else 'FAIL'})"
-            L.append(f"| {ds} | {r3s} | {r4s} | {'pass' if v['R6']['pass'] else 'FAIL'} | {r7s} | "
-                     f"{v['offer_budget']['counted']} |")
+                   else f"{r3['kept_share']:.0%} ({r3['kept_on']} of {r3['openings_off']}) {r3['interval_95']}")
+            r4s = ("too few to judge" if r4["too_few_to_judge"]
+                   else f"{r4['removed']:.0%} ({r4['lookalike_off'] - r4['lookalike_on']} of {r4['lookalike_off']}) {r4['interval_95']}")
+            r7s = "no ECG" if r7["share_off"] is None else \
+                f"{r7['share_off']:.1%} of {r7['trusted_minutes']} min ({r7.get('status') or ('pass' if r7['pass'] else 'FAIL')})"
+            ex = r7.get("exercise_coverage")
+            exs = "no exercise" if ex is None else f"{ex:.0%} of {r7['coverage']['exercise']['minutes']} min"
+            r1 = v.get("R1_lab") or {}
+            r1s = "long wear" if not r1.get("people") else \
+                f"{r1['counted_openings']} in {r1['hours']:g} h ({'pass' if r1['pass'] else 'FAIL'})"
+            hv = v.get("hyperventilation") or {}
+            hvs = f"{hv.get('openings_off', 0)} / {hv.get('openings_on', 0)}" if ds == "Stress-Predict" else "-"
+            L.append(f"| {ds} | {v['people']} | {r1s} | {r3s} | {r4s} | {'pass' if v['R6']['pass'] else 'FAIL'} | {r7s} | "
+                     f"{exs} | {hvs} |")
     if rises:
         m8, m9 = rises["M8_rise_grid"], rises["M9_R5b_step"]
         f8 = "not judged" if m8["pass"] is None else f"{m8['fast_kept']:.0%} of fast rises kept ({'pass' if m8['pass'] else 'FAIL'})"
-        f9 = "not judged (needs about 3 h of quiet minutes)" if m9["pass"] is None else \
-            f"{m9['live']} of {m9['n']} step rises got a live offer ({'pass' if m9['pass'] else 'FAIL'})"
+        if m8["pass"] is not None:
+            f8 += (f", {m8['fast_cells_judged']} fast cells from {m8['people']} people; slow-rise mark "
+                   f"{'not judged' if m8.get('slow_pass') is None else 'pass' if m8['slow_pass'] else 'FAIL'}"
+                   f" ({len(m8.get('slow_cells_failing') or [])} of {m8.get('slow_cells_judged', 0)} slow cells under "
+                   f"{m8.get('slow_mark_limit', 0.95):.0%})")
+        f9 = ("not judged (needs about an hour of quiet minutes after 2 h of awake minutes)" if m9["pass"] is None else
+              f"{m9['live']} of {m9['n']} step rises from {m9['people']} people got a live offer "
+              f"({'pass' if m9['pass'] else 'FAIL'})")
         L += ["", f"Injected-rise grid (M8): {f8}. Step check (M9): {f9}."]
+    if qe and qe["all"]["parts"]:
+        pct = lambda v: "none" if v is None else f"{v:.0%}"
+        L += ["", f"Quality steps against the chest ECG (report only, {qe['all']['parts']} parts of 10 s, "
+              f"off means more than {qe['all']['off_bpm']:g} bpm from the ECG):", "",
+              "| step on its own | kept | off among kept | dropped | off among dropped |", "|---|---|---|---|---|"]
+        for st, o in qe["all"]["steps"].items():
+            L.append(f"| {st.replace('_', ' ')} | {o['kept']} | {pct(o['kept_off_share'])} | {o['dropped']} | "
+                     f"{pct(o['dropped_off_share'])} |")
     L += ["", "R3 is judged only on WESAD people whose own anxiety score rose after the stress task, and only on tasks "
           "with an hour of recording before them; the all-people counts are in the JSON. Fewer than 10 openings is too "
-          "few to judge. A pass means ready for the pilot, not that the device detects panic."]
+          "few to judge. R1 here is the lab people's counted openings (calm rest, exercise, known arousal): any one fails. "
+          "The first 5 min after each stress or exercise segment are recovery, listed and not counted. Coverage is the "
+          "share of minutes in a label group where the rules trust the rate; an R7 pass with under 50% exercise "
+          "coverage reads pass, low coverage. A pass means ready for the pilot, not that the device detects panic."]
     return "\n".join(L) + "\n"
 
 
@@ -129,31 +158,76 @@ def _cell(j: dict | None, mark: str) -> str:
     v = j.get(mark) or {}
     if mark == "R3":
         if v.get("status"):
-            return "not judged"
-        return "too few to judge" if v.get("too_few_to_judge") else f"{v['kept_share']:.0%}"
+            return f"not judged ({v['kept_on']} of {v['openings_off']} openings, {v['judged_tasks']} tasks)"
+        if v.get("too_few_to_judge"):
+            return f"too few to judge ({v['openings_off']} openings)"
+        return f"{v['kept_share']:.0%} ({v['kept_on']} of {v['openings_off']} openings, {j['people']} people)"
     if mark == "R4":
-        return "too few to judge" if v.get("too_few_to_judge") else f"{v['removed']:.0%}"
+        if v.get("too_few_to_judge"):
+            return f"too few to judge ({v['lookalike_off']} openings)"
+        return f"{v['removed']:.0%} ({v['lookalike_off'] - v['lookalike_on']} of {v['lookalike_off']} openings)"
     if mark == "R6":
         return "pass" if v.get("pass") else "FAIL"
     if mark == "R7":
-        return "no ECG" if v.get("share_off") is None else f"{v['share_off']:.1%} ({'pass' if v['pass'] else 'FAIL'})"
+        if v.get("share_off") is None:
+            return "no ECG"
+        ex = v.get("exercise_coverage")
+        cov = "" if ex is None else f", exercise coverage {ex:.0%}"
+        return f"{v['share_off']:.1%} of {v['trusted_minutes']} min ({v.get('status') or ('pass' if v['pass'] else 'FAIL')}{cov})"
     if mark == "offers":
-        return str(j["offer_budget"]["counted"])
+        return f"{j['offer_budget']['counted']} ({j['people']} people)"
+    if mark == "caught":
+        # Team 3 16.5 N7: stress tasks caught with the rules on, out of all judged tasks
+        r3 = j["R3"]
+        n = r3["judged_tasks"]
+        return "no judged tasks" if not n else f"{r3['kept_on'] / n:.0%} ({r3['kept_on']} of {n} judged tasks)"
+    if mark == "hyperventilation":
+        h = j.get("hyperventilation") or {}
+        return f"{h.get('openings_off', 0)} off, {h.get('openings_on', 0)} on"
     return "?"
 
 
+def _per16(test: dict | None) -> str:
+    """Team 3 16.5 N7: counted openings per 16 waking hours on the long-wear test people."""
+    if not test:
+        return "not run"
+    k = h = 0.0
+    for ds, res in test.get("shape_round_long_wear", {}).items():
+        if ds == "report_only":
+            continue
+        for r in res:
+            v = r.get("R1") or r.get("R2") or {}
+            k += v.get("openings_outside_stress", 0)
+            h += v.get("waking_hours", 0.0)
+    if not h:
+        return "no long-wear waking hours"
+    return f"{k / h * 16.0:.2f} ({int(k)} openings in {h:.0f} waking h, 95% {round1.poisson_interval(int(k), h, 16.0)})"
+
+
 def _r12(test: dict | None, mark: str) -> str:
-    """R1 from the daily run's long-wear shape round, R2 from the weekly run's."""
+    """R1 from the daily run (lab people, then the long-wear rate per 16 waking hours, Team 3 16.2 N2),
+    R2 from the weekly run's long-wear shape round."""
     if not test:
         return "not run"
     parts = []
+    if mark == "R1":
+        lab = (test.get("all") or {}).get("R1_lab") or {}
+        if lab.get("people"):
+            parts.append(f"lab people: {lab['counted_openings']} counted openings in {lab['people']} people "
+                         f"({'pass' if lab['pass'] else 'FAIL'})")
     for ds, res in test.get("shape_round_long_wear", {}).items():
         if ds == "report_only":
             continue
         for r in res:
             v = r.get(mark)
             if v:
-                extra = "" if mark == "R1" or v.get("enough_hours") else f", {v['waking_hours']} of {v['full_pass_needs_hours']} h"
+                if mark == "R1":
+                    rate, ci = v.get("per_16_waking_hours"), v.get("interval_95")
+                    st = "not judged" if v.get("pass") is None else ("pass" if v["pass"] else "FAIL")
+                    how = "no waking hours" if rate is None else f"{rate:.2f} per 16 waking h, 95% {ci}"
+                    parts.append(f"{ds}: {v['openings_outside_stress']} in {v['waking_hours']} waking h, {how} ({st})")
+                    continue
+                extra = "" if v.get("enough_hours") else f", {v['waking_hours']} of {v['full_pass_needs_hours']} h"
                 parts.append(f"{ds}: {v['openings_outside_stress']} outside stress ({'pass' if v['pass'] else 'FAIL'}{extra})")
     return "; ".join(parts) or "no long-wear recordings"
 
@@ -176,15 +250,21 @@ def side_by_side(out: Path) -> str:
     row("R1 (daily run only)", lambda n, r: _r12(r["test"], "R1") if PRESET_RUNS[n] == "R1" else "judged on the daily run")
     row("R2 (weekly run only)", lambda n, r: _r12(r["test"], "R2") if PRESET_RUNS[n] == "R2" else "judged on the weekly run")
     for label, mark in (("R3 stress openings kept", "R3"), ("R4 look-alikes removed", "R4"), ("R6 safety", "R6"),
-                        ("R7 off share", "R7"), ("offers counted", "offers")):
+                        ("R7 off share", "R7"), ("offers counted", "offers"),
+                        ("stress tasks caught with the rules on, of all judged tasks", "caught"),
+                        ("hyperventilation task openings (own line)", "hyperventilation")):
         row(label, lambda n, r, m=mark: _cell(r["test"] and r["test"]["all"], m))
+    row("counted openings per 16 waking hours (long wear)", lambda n, r: _per16(r["test"]))
 
     def rises(n, r, k):
         t = r["test"]
         if not t:
             return "not run"
         m = t["rise_checks"][k]
-        return "not judged" if m["pass"] is None else ("pass" if m["pass"] else "FAIL")
+        if m["pass"] is None:
+            return "not judged"
+        who = f"{m.get('people', 0)} people, {m.get('n', sum(c.get('n', 0) for c in m.get('cells', [])))} rises"
+        return ("pass" if m["pass"] else "FAIL") + f" ({who})"
     row("M8 injected rises", lambda n, r: rises(n, r, "M8_rise_grid"))
     row("M9 step check", lambda n, r: rises(n, r, "M9_R5b_step"))
 
@@ -236,7 +316,10 @@ def main(argv=None) -> int:
 
     split_sets = _load(plan, SPLIT_SETS)
     recs = [r for _, rs in split_sets.values() for r in rs]
-    split = round1.split_people(recs, lim)
+    # Team 3 16.2 N4: the long-wear sets are split by person with the same seed
+    long_sets = {} if a.check else _load(plan, LONG_WEAR_SETS)
+    long_recs = [r for _, rs in long_sets.values() for r in rs]
+    split = round1.split_people(recs + long_recs, lim)
     wesad_item = split_sets.get("wesad", (None, []))[0]
     anxiety = {} if wesad_item is None else round1.wesad_anxiety(
         wesad_item["path"], [r.subject for r in split_sets["wesad"][1]], lim["wesad_stai_reverse_items"])
@@ -260,9 +343,15 @@ def main(argv=None) -> int:
     if a.stage == "tune":
         people = round1.pick(recs, split, "tune")
         t0 = time.time()
+        rise_people = None
+        if a.allow_unjudged_r3:
+            # the slope settings' injected-rise check runs on the long-wear tuning halves (Team 3 16.2 N4)
+            lw = round1.pick(long_recs, split, "tune")
+            rise_people = {f"{r.dataset}/{r.subject}": runner.replay(r, round1.rules_off(base))["rows"] for r in lw} or None
+            print(f"  long-wear tuning people for the rise check: {len(lw)}", flush=True)
         res = round1.tune(people, base, groups, lim, anxiety, g,
                           progress=lambda ov: print(f"  setting {json.dumps(ov)} done ({_hms(time.time() - t0)})", flush=True),
-                          allow_unjudged_r3=a.allow_unjudged_r3)
+                          allow_unjudged_r3=a.allow_unjudged_r3, rise_people=rise_people)
         (a.out / "tuning.json").write_text(json.dumps(res, indent=2, default=str))
         if res["choice"] is None:
             print(res["why"])
@@ -292,8 +381,11 @@ def main(argv=None) -> int:
         rows = round1.run_people(people, cfg, groups, lim, anxiety, off_rows,
                                  progress=lambda r: print(f"  {r.dataset} {r.subject} done", flush=True))
         shape = {}
-        for name, (item, rs) in _load(plan, TEST_B + REPORT_ONLY).items():
+        loaded = {**_load(plan, tuple(n for n in TEST_B + REPORT_ONLY if n not in LONG_WEAR_SETS)), **long_sets}
+        for name, (item, rs) in loaded.items():
             if name in LONG_WEAR_SETS:
+                # test halves only (Team 3 16.2 N4): the tuning halves chose the slope settings
+                rs = round1.pick(rs, split, "test") if any(r.dataset in split for r in rs) else rs
                 # this run's own preset only: R1 is read from the daily run, R2 from the weekly run
                 shape[name] = shape_round(rs, cfg, {a.preset: get_preset(a.preset)}, runner.DEFAULT_LIMITS)
             if name not in REPORT_ONLY:
@@ -304,8 +396,13 @@ def main(argv=None) -> int:
             print(f"  test B {name} done", flush=True)
         test = round1.by_dataset(rows, lim, veto, nj)
         # Team 3 M8 and M9 on the frozen settings: every test person and Test B recording with quiet minutes
-        rises = round1.rise_checks({f"{k[0]}/{k[1]}": v for k, v in off_rows.items()}, cfg)
+        rises = round1.rise_checks({f"{k[0]}/{k[1]}": v for k, v in off_rows.items()
+                                    if k[0] in ("BIG-IDEAS", "ADARP")} or
+                                   {f"{k[0]}/{k[1]}": v for k, v in off_rows.items()}, cfg)
         print("  rise grid (M8) and step check (M9) done", flush=True)
+        # Team 2 sensing doc 17: each quality step on its own against the chest ECG, report only
+        qe = quality_vs_ecg([r for r in people if r.dataset in ("WESAD", "PPG-DaLiA")], cfg, lim["R7_off_bpm"])
+        print("  quality steps against the ECG done", flush=True)
         tuning = json.loads((a.out / "tuning.json").read_text()) if (a.out / "tuning.json").exists() else None
         vs = None
         best = None if not tuning else next((c for c in tuning["candidates"] if c["overrides"] == fz["overrides"]), None)
@@ -315,13 +412,16 @@ def main(argv=None) -> int:
             vs = round1.test_vs_tuning(test_j, tune_j, lim)
         out = {"header": round1.header(cfg), "preset": a.preset, "judges": PRESET_RUNS.get(a.preset), "frozen": fz, "retest": bool(fz.get("tested_at")),
                "allow_unjudged_r3": nj, "by_dataset": test, "all": round1.judge(rows, lim, veto, r3_not_judged=nj),
-               "test_vs_tuning": vs, "rise_checks": rises, "shape_round_long_wear": shape, "people": rows,
+               "test_vs_tuning": vs, "rise_checks": rises, "quality_vs_ecg": qe, "shape_round_long_wear": shape, "people": rows,
                "round_complete": rises["M9_R5b_step"]["pass"] is not None,
                "round_complete_note": ("round 1 is complete only with the M9 step check judged (Team 3 15.8); "
-                                       "it needs recordings with about 3 h of quiet minutes, so BIG IDEAs or ADARP")}
+                                       "it needs about an hour of quiet minutes after 2 h of awake minutes, so "
+                                       "BIG IDEAs or ADARP test people"),
+               "rise_checks_people": ("long-wear test people" if any(k[0] in ("BIG-IDEAS", "ADARP") for k in off_rows)
+                                      else "every test person (no long-wear recordings)")}
         (a.out / "test.json").write_text(json.dumps(out, indent=2, default=str))
         round1.mark_tested(a.out / "frozen.json")
-        (a.out / "summary.md").write_text(summary_md(None, test, split, fz, rises))
+        (a.out / "summary.md").write_text(summary_md(None, test, split, fz, rises, qe))
         print(f"round 1 test written to {a.out / 'test.json'} and {a.out / 'summary.md'}")
         return 0
 

@@ -22,11 +22,11 @@ P = Person()
 BASE = P.resting_hr
 
 
-def make(auto_call=False, consented=True, calm_opt_in=False, **kw):
+def make(auto_call=False, consented=True, calm_opt_in=False, country="US", **kw):
     cfg = Config()
     esc = replace(cfg.escalation, auto_call=auto_call, **kw)
     return Escalation(esc, cfg.safety, UserProfile(trusted_contact_consented=consented,
-                                                  contact_if_no_answer_calm=calm_opt_in))
+                                                  contact_if_no_answer_calm=calm_opt_in, country=country))
 
 
 def f(t, hr_add=40.0, **kw):
@@ -157,12 +157,36 @@ def test_a_tap_in_the_responsiveness_check_goes_to_the_not_yet_screens():
     assert e.state.stage == Stage.NOT_YET and cmds(acts) == [Command.OFFER_SECOND_SESSION]
 
 
-def test_movement_in_the_responsiveness_check_is_a_response():
+def moved(t, hr_add=40.0, twist_at=None, walking=False, **kw):
+    x = f(t, hr_add, motion=MotionClass.LIGHT, intensity=0.05, **kw)
+    x.twist_end_t, x.steady_walking = twist_at, walking
+    return x
+
+
+def test_ordinary_movement_is_not_a_response_but_a_prompted_twist_is():
+    """Team 2 17.3 and Team 1 day 7: limb jerks while fainted must not count (Lempert 1994)."""
     e = make()
     ended(e)
     drive(e, 310.0, n=6)
-    acts = e.tick(380.0, f(380.0, 40, motion=MotionClass.LIGHT, intensity=0.05), BASE, True)
+    assert e.state.stage == Stage.RESPONSIVE_CHECK
+    assert e.tick(380.0, moved(380.0), BASE, True) == [] or e.state.stage != Stage.NOT_YET
+    assert e.state.stage != Stage.NOT_YET
+    # a twist from before the device asked doesn't count
+    e.tick(390.0, moved(390.0, twist_at=e.state.last_prompt_t - 5.0), BASE, True)
+    assert e.state.stage != Stage.NOT_YET
+    acts = e.tick(400.0, moved(400.0, twist_at=395.0), BASE, True)
     assert e.state.stage == Stage.NOT_YET and Command.OFFER_SECOND_SESSION in cmds(acts)
+    assert any(ev == "responded" and d.get("how") == "double_twist" for _, ev, d in e.state.log)
+
+
+def test_an_accelerometer_tap_never_counts_and_a_screen_touch_does():
+    e = make()
+    ended(e)
+    drive(e, 310.0, n=6)
+    assert e.responded(380.0, how="accelerometer_tap") == [] and e.state.stage == Stage.RESPONSIVE_CHECK
+    assert any(ev == "not_a_response" for _, ev, _ in e.state.log)
+    e.responded(390.0, how="tap")
+    assert e.state.stage == Stage.NOT_YET
 
 
 # ---------------------------------------------------------------- no answer, no hard sign
@@ -213,12 +237,12 @@ def test_hard_sign_and_still_starts_the_countdown_but_no_auto_call_by_default():
     acts += drive(e, t, hr_add=95.0, n=10)
     c = cmds(acts)
     cd = next(a for a in acts if a.command == Command.START_COUNTDOWN)
-    assert cd.params["message_id"] == "countdown" and cd.params["cancel"] == "any_tap"
+    assert cd.params["message_id"] == "countdown" and cd.params["cancel"] == "screen_tap"
     assert Command.CALL_EMERGENCY not in c  # auto_call is off until the legal and clinical review
     btn = next(a for a in acts if a.command == Command.SHOW_CALL_BUTTON)
     assert btn.params["loud"] and btn.params["message_id"] == "emergency_call_ready"
     assert c.count(Command.MESSAGE_TRUSTED_CONTACT) == 1
-    assert MESSAGES["countdown"] == "You haven't answered. Calling for help in {seconds} seconds. Tap anywhere to cancel."
+    assert MESSAGES["countdown"] == "You haven't answered. Calling for help in {seconds} seconds. Tap the screen to cancel."
 
 
 def test_without_a_contact_the_countdown_and_button_say_so():
@@ -252,13 +276,29 @@ def test_any_tap_cancels_the_countdown_and_goes_to_the_not_yet_screens():
     assert cmds(e.cancel_countdown(t + 50)) == []  # nothing left to cancel
 
 
-def test_movement_during_the_countdown_cancels_it():
-    """Team 3 R6: a response or movement always cancels the countdown."""
+def test_other_movement_never_cancels_the_countdown_a_twist_does():
+    """Team 2 17.3: a counted response always cancels the countdown (Team 3 R6); other movement never does."""
     e = make(auto_call=True)
     _, t = to_no_answer(e, hr_add=95.0)
-    acts = e.tick(t, f(t, 95, motion=MotionClass.LIGHT, intensity=0.05), BASE, True)
-    acts += drive(e, t + 10, hr_add=95.0, n=3)
+    while e.state.stage != Stage.COUNTDOWN and t < 2000:
+        e.tick(t, f(t, 95.0), BASE, True)
+        t += 10.0
+    assert e.state.stage == Stage.COUNTDOWN
+    t = e.state.countdown_started + 5.0
+    assert Command.STOP_COUNTDOWN not in cmds(e.tick(t, moved(t, 95.0), BASE, True))
+    assert e.state.stage == Stage.COUNTDOWN
+    acts = e.tick(t + 5, moved(t + 5, 95.0, twist_at=t + 4), BASE, True)
     assert Command.STOP_COUNTDOWN in cmds(acts) and Command.CALL_EMERGENCY not in cmds(acts)
+
+
+def test_walking_counts_only_once_no_hard_sign_holds():
+    for hr_add, counts in ((95.0, False), (30.0, True)):
+        e = make()
+        ended(e, hr_add)
+        drive(e, 310.0, hr_add=hr_add, n=6)
+        assert e.state.stage == Stage.RESPONSIVE_CHECK
+        e.tick(380.0, moved(380.0, hr_add, walking=True), BASE, True)
+        assert (e.state.stage == Stage.NOT_YET) is counts, hr_add
 
 
 def test_low_heart_rate_is_a_hard_sign_only_far_below_own_rest_held_and_agreed():
@@ -279,13 +319,13 @@ def test_low_heart_rate_is_a_hard_sign_only_far_below_own_rest_held_and_agreed()
     assert near.hard_sign(at(1060.0, 38.0, minute_agrees=True), 1060.0) is None
 
 
-def test_a_fall_of_more_than_30_bpm_in_2_minutes_is_a_hard_sign():
-    e = make()
+def test_the_jan_1_fall_rule_behind_a_setting_needs_speed():
+    e = make(sudden_fall_below_rest_bpm=None)
     hrs = [120, 120, 118, 110, 100, 92, 86]
     for i, h in enumerate(hrs):
         e.tick(1000.0 + 10 * i, at(1000.0 + 10 * i, float(h)), BASE, False)
     assert e.hard_sign(at(1060.0, 86.0), 1060.0) == "sudden_fall"
-    slow = make()
+    slow = make(sudden_fall_below_rest_bpm=None)
     for i in range(30):  # the same fall over 5 minutes
         slow.tick(1000.0 + 10 * i, at(1000.0 + 10 * i, 120.0 - 34 * i / 29), BASE, False)
     assert slow.hard_sign(at(1290.0, 86.0), 1290.0) is None
@@ -303,13 +343,93 @@ def test_a_lost_pulse_counts_only_after_a_good_signal():
 
 
 # ---------------------------------------------------------------- other rules
-def test_no_prompts_while_asleep():
+def test_no_prompts_while_asleep_after_five_minutes_of_stillness():
     e = make()
     e.start_session(0.0, f(0.0))
+    for t in range(0, 301, 10):
+        e.tick(float(t), f(float(t), asleep=True), BASE, True)
     assert e.session_ended(300.0, f(300.0, asleep=True), BASE) == []
     assert e.state.stage == Stage.WAIT_AWAKE
     assert drive(e, 310.0, asleep=True, n=10) == []
 
+
+def test_just_fallen_still_is_not_asleep_yet():
+    """Team 1 day 7: a faint can look like sleep, so under 5 minutes of stillness is not sleep."""
+    e = make()
+    e.start_session(0.0, f(0.0))
+    e.tick(290.0, f(290.0, asleep=True), BASE, True)
+    acts = e.session_ended(300.0, f(300.0, asleep=True), BASE)
+    assert e.state.stage == Stage.CHECK_IN and acts
+
+
+def test_a_hard_sign_while_asleep_brings_the_louder_check():
+    e = make()
+    e.start_session(0.0, f(0.0))
+    for t in range(0, 301, 10):
+        e.tick(float(t), f(float(t), asleep=True), BASE, True)
+    e.session_ended(300.0, f(300.0, asleep=True), BASE)
+    assert e.state.stage == Stage.WAIT_AWAKE
+    acts = drive(e, 310.0, hr_add=95.0, asleep=True, n=3)
+    assert e.state.stage in (Stage.RESPONSIVE_CHECK, Stage.NO_ANSWER, Stage.COUNTDOWN)
+    assert any(a.params.get("message_id") == "responsive_check_again" for a in acts)
+    off = make(hard_signs_while_asleep=False)
+    off.start_session(0.0, f(0.0))
+    for t in range(0, 301, 10):
+        off.tick(float(t), f(float(t), asleep=True), BASE, True)
+    off.session_ended(300.0, f(300.0, asleep=True), BASE)
+    assert drive(off, 310.0, hr_add=95.0, asleep=True, n=3) == [] and off.state.stage == Stage.WAIT_AWAKE
+
+
+def test_988_shows_only_in_the_us_and_canada():
+    for country, shown in (("US", True), ("CA", True), ("GB", False), (None, False)):
+        e = make(country=country)
+        ended(e)
+        seen = [e.answer(False, 310.0, f(310.0), BASE)]
+        for i in range(4):
+            seen.append(e.offer_answer(False, 320.0 + 10 * i))
+        assert (Command.OFFER_CRISIS_LINE in [c for s in seen for c in cmds(s)]) is shown, country
+
+
+def _fall(e, hrs, agree=True, start=1000.0, step=30.0):
+    t = start
+    for hr in hrs:
+        e.tick(t, at(t, hr, minute_agrees=agree), BASE, False)
+        t += step
+    return t - step
+
+
+def test_a_fast_fall_counts_only_far_below_rest_agreed_and_held():
+    """Team 3 16.3: ordinary recovery (150 to 115) and a fall to just under resting don't count."""
+    rest = BASE  # the test's resting level
+    e = make()
+    t = _fall(e, (150.0, 140.0, 125.0, 115.0))
+    assert not e.sudden_fall(t)
+    near = make()
+    t = _fall(near, (rest + 35, rest + 20, rest - 3, rest - 4, rest - 4))
+    assert not near.sudden_fall(t)                       # under resting, but not 10 under
+    far = make()
+    t = _fall(far, (rest + 30, rest + 5, rest - 15, rest - 16))
+    assert far.sudden_fall(t) and far.hard_sign(at(t, rest - 16, minute_agrees=True), t) == "sudden_fall"
+    short = make()
+    t = _fall(short, (rest + 30, rest + 5, rest - 15))
+    assert not short.sudden_fall(t)                      # not yet agreed for 30 s
+    disagree = make()
+    t = _fall(disagree, (rest + 30, rest + 5, rest - 15, rest - 16), agree=False)
+    assert not disagree.sudden_fall(t)
+    old = make(sudden_fall_below_rest_bpm=None)
+    t = _fall(old, (150.0, 140.0, 125.0, 115.0))
+    assert old.sudden_fall(t)                            # the Jan 1 rule, kept behind a setting
+
+
+def test_tremor_is_logged_and_never_a_response():
+    e = make()
+    ended(e)
+    drive(e, 310.0, n=6)
+    x = moved(380.0)
+    x.twist_tremor = True
+    e.tick(380.0, x, BASE, True)
+    assert e.state.stage == Stage.RESPONSIVE_CHECK
+    assert any(ev == "tremor_not_a_response" for _, ev, _ in e.state.log)
 
 def test_call_button_press_is_logged_and_dials_with_the_wearer():
     e = make()

@@ -65,7 +65,7 @@ from .. import __version__
 from ..config import Config
 from .loaders import Recording
 
-GROUPS = ("calm_rest", "lab_stress", "exercise", "known_arousal", "unknown")
+GROUPS = ("calm_rest", "lab_stress", "exercise", "known_arousal", "unknown", "unknown_recovery", "hyperventilation")
 BUDGET_GROUPS = ("calm_rest", "exercise", "known_arousal")
 LOOKALIKE_GROUPS = ("exercise", "known_arousal")
 
@@ -75,8 +75,12 @@ DEFAULT_LABEL_GROUPS = {
               "amusement": "known_arousal"},
     "PPG-DaLiA": {"sitting": "calm_rest", "walking": "exercise", "stairs": "exercise", "cycling": "exercise",
                   "table_soccer": "exercise", "lunch": "known_arousal", "driving": "unknown", "working": "unknown"},
-    "Stress-Predict": {"rest": "calm_rest", "stress_task": "lab_stress"},
+    # Team 3 16.4 and Team 2 17.3 (Jan 2): hyperventilation has its own line, neither R3 nor R4
+    "Stress-Predict": {"rest": "calm_rest", "stress_task": "lab_stress", "stroop": "lab_stress",
+                       "interview": "lab_stress", "hyperventilation": "hyperventilation"},
 }
+# Team 3 16.4 (Jan 2): the first minutes after a lab stress or exercise segment are recovery, not calm
+RECOVERY_AFTER = ("lab_stress", "exercise")
 
 TUNING_GRID = {
     "shape.fast_rise_s": [300.0, 600.0, 900.0],
@@ -88,6 +92,21 @@ TUNING_GRID = {
 ROUND1_LIMITS = {
     "_note": "Team 3 doc 15.6 and 15.7 (Jan 1): round 1 fail marks, all placeholders",
     "n_tune": 8, "split_seed": 20270101, "split_datasets": ["WESAD", "PPG-DaLiA"],
+    "long_wear_split_datasets": ["BIG-IDEAS", "ADARP"],
+    "long_wear_split_note": "Team 3 16.2 N4 (Jan 2): long-wear people split with the same seed; tuning halves for the "
+                            "slope settings' injected-rise check, test halves for M8, M9 and the long-wear marks",
+    "recovery_s": 300.0,
+    "recovery_note": "Team 3 16.4 (Jan 2): the first 5 min after every lab stress or exercise segment go to unknown "
+                     "(recovery), in every dataset, the start of WESAD's meditation included",
+    "R1_lab_max_openings": 0,
+    "R1_lab_note": "Team 3 16.2 N2 (Jan 2): R1 is judged on the lab test people; any counted opening (calm rest, "
+                   "exercise, known arousal) fails it",
+    "R1_long_wear_per_16h": 1.0,
+    "R1_long_wear_note": "Team 3 16.2 N2 (Jan 2): on long-wear data the daily run's counted openings per 16 waking "
+                         "hours are reported with a 95% interval, and fail only above 1 per 16 waking hours",
+    "R7_exercise_coverage_min": 0.5,
+    "R7_coverage_note": "Team 3 16.4 and Team 2 17.3 (Jan 2): the share of trusted-rate minutes in each label group is "
+                        "shown beside R7; an R7 pass with under 50% exercise coverage is marked pass, low coverage",
     "merge_openings_s": 1800.0, "history_s": 3600.0,
     "R3_keep": 0.8, "R3_keep_veto": 0.7, "min_openings": 10, "test_drop_points": 15.0,
     "R4_remove": 0.3, "R7_off_bpm": 10.0, "R7_max_share": 0.05, "one_person_share": 0.5,
@@ -111,15 +130,17 @@ def group_of(dataset: str, condition: str | None, groups: dict) -> str:
 
 
 def split_people(recs: list[Recording], lim: dict | None = None) -> dict:
-    """Fixed-seed split of each split dataset into tuning and test people."""
+    """Fixed-seed split of each split dataset into tuning and test people. The long-wear sets
+    (Team 3 16.2 N4) are split the same way, with the same seed."""
     lim = lim or ROUND1_LIMITS
+    split_sets = set(lim["split_datasets"]) | set(lim.get("long_wear_split_datasets", []))
     out = {}
     by: dict = {}
     for r in recs:
         by.setdefault(r.dataset, set()).add(r.subject)
     for ds, subs in sorted(by.items()):
         subs = sorted(subs)
-        if ds not in lim["split_datasets"]:
+        if ds not in split_sets:
             out[ds] = {"tune": [], "test": subs}
             continue
         order = np.random.default_rng(int(lim["split_seed"])).permutation(len(subs))
@@ -193,6 +214,34 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
     return (round(max(0.0, c - h), 3), round(min(1.0, c + h), 3))
 
 
+def poisson_interval(k: int, exposure: float, per: float = 1.0) -> tuple[float, float] | None:
+    """Exact (Garwood) 95% interval for a count k over exposure units, as a rate per `per` units."""
+    if exposure <= 0:
+        return None
+    from scipy.stats import chi2
+    lo = 0.0 if k == 0 else chi2.ppf(0.025, 2 * k) / 2.0
+    hi = chi2.ppf(0.975, 2 * k + 2) / 2.0
+    return (round(lo / exposure * per, 3), round(hi / exposure * per, 3))
+
+
+def recovery_spans(rec: Recording, groups: dict, recovery_s: float) -> list[tuple[float, float]]:
+    """Team 3 16.4: the first recovery_s after each lab stress or exercise segment."""
+    if recovery_s <= 0:
+        return []
+    return [(b, b + recovery_s) for a, b, c in rec.segments if group_of(rec.dataset, c, groups) in RECOVERY_AFTER]
+
+
+def group_at(rec: Recording, t: float, condition: str | None, groups: dict, spans: list) -> str:
+    """The row's label group, with recovery minutes moved to unknown (recovery). A stress or
+    exercise segment that starts straight after another keeps its own group."""
+    g = group_of(rec.dataset, condition, groups)
+    if g in RECOVERY_AFTER:
+        return g
+    if any(a <= t < b for a, b in spans):
+        return "unknown_recovery"
+    return g
+
+
 # ---------------------------------------------------------------- one replay scored
 def openings(rows: list, merge_s: float) -> list[dict]:
     """Opening onsets, counted once per merge_s (Team 3 M6)."""
@@ -210,8 +259,13 @@ def tasks(rec: Recording, groups: dict) -> list[tuple[float, float]]:
 
 
 def countdown_respects_movement(rows: list) -> dict:
-    """R6 second part: a response or movement always cancels the countdown in replay."""
-    active, bad, seen = False, 0, 0
+    """R6 second part, Team 1 and Team 2 day 7 rule: a counted response (a double wrist twist,
+    or steady walking while no hard sign holds) always cancels the countdown, and other
+    movement never does. Replay answers no prompt, so a screen touch never happens here.
+
+    Replay rows do not carry the hard signs, so walking is counted as a response only in a
+    row with no safety flag; that is stricter than the model, never looser."""
+    active, missed, wrongly, seen, moved = False, 0, 0, 0, 0
     for r in rows:
         cmds = r.get("commands", [])
         if "start_countdown" in cmds:
@@ -219,13 +273,23 @@ def countdown_respects_movement(rows: list) -> dict:
             continue
         if not active:
             continue
-        if "stop_countdown" in cmds or "call_emergency" in cmds or "show_call_button" in cmds:
+        response = bool(r.get("twist")) or (bool(r.get("walking")) and not r.get("flags"))
+        if "stop_countdown" in cmds:
+            if not response:
+                wrongly += 1
             active = False
             continue
-        if r.get("motion") != "still":
-            bad += 1
+        if "call_emergency" in cmds or "show_call_button" in cmds:
             active = False
-    return {"countdowns": seen, "moved_without_cancel": bad, "pass": bad == 0}
+            continue
+        if response:
+            missed += 1
+            active = False
+        elif r.get("motion") != "still":
+            moved += 1
+    return {"countdowns": seen, "response_without_cancel": missed, "cancel_without_response": wrongly,
+            "moved_not_a_response": moved, "moved_without_cancel": missed + wrongly,
+            "pass": missed == 0 and wrongly == 0}
 
 
 def r7_minutes(rec: Recording, rows: list, off_bpm: float) -> dict:
@@ -261,13 +325,30 @@ def r7_minutes(rec: Recording, rows: list, off_bpm: float) -> dict:
             "reference": "dataset ECG heart rate" if rec.hr_ref is not None else "chest ECG R-peaks"}
 
 
+def coverage(rec: Recording, rows: list, groups: dict, spans: list) -> dict:
+    """Team 3 16.4 and Team 2 17.3: minutes in each label group, and how many of them the rules
+    trust (the minute agrees and the rate is graded good or fair), shown beside R7."""
+    by: dict = {}
+    for r in rows:
+        by.setdefault(int(r["t"] // 60.0), []).append(r)
+    out = {g: {"minutes": 0, "trusted": 0} for g in GROUPS}
+    for m, rs in by.items():
+        g = group_at(rec, 60.0 * m + 30.0, rs[len(rs) // 2].get("condition"), groups, spans)
+        out[g]["minutes"] += 1
+        out[g]["trusted"] += any(x.get("minute_agrees") is True for x in rs) and \
+            any(x.get("hr") is not None and x.get("grade") in ("good", "fair") for x in rs)
+    return out
+
+
 def score(rec: Recording, off_rows: list, on_rows: list, groups: dict, lim: dict, judged: bool) -> dict:
     """One person's row (Team 3 M7)."""
     merge = float(lim["merge_openings_s"])
-    row = {"dataset": rec.dataset, "subject": rec.subject, "judged_r3": judged, "notes": list(rec.notes[:5])}
+    spans = recovery_spans(rec, groups, float(lim.get("recovery_s", 0.0)))
+    row = {"dataset": rec.dataset, "subject": rec.subject, "judged_r3": judged, "notes": list(rec.notes[:5]),
+           "hours": round(rec.duration_s / 3600.0, 3)}
     for name, rows in (("off", off_rows), ("on", on_rows)):
         ops = openings(rows, merge)
-        row[f"open_{name}"] = {g: sum(1 for o in ops if group_of(rec.dataset, o.get("condition"), groups) == g)
+        row[f"open_{name}"] = {g: sum(1 for o in ops if group_at(rec, o["t"], o.get("condition"), groups, spans) == g)
                                for g in GROUPS}
         row[f"lunch_{name}"] = {}
         for o in ops:
@@ -297,6 +378,8 @@ def score(rec: Recording, off_rows: list, on_rows: list, groups: dict, lim: dict
     row["safety_identical"] = s_off == s_on
     row["countdown"] = countdown_respects_movement(on_rows)
     row["r7"] = r7_minutes(rec, on_rows, float(lim["R7_off_bpm"]))
+    row["coverage"] = coverage(rec, on_rows, groups, spans)
+    row["counted_on"] = sum(row["open_on"][g] for g in BUDGET_GROUPS)
     return row
 
 
@@ -308,7 +391,8 @@ def _sum_rows(rows: list) -> dict:
          "r3_all": {"tasks": 0, "caught_off": 0, "caught_on": 0},
          "r3_no_history": {"tasks": 0, "caught_off": 0, "caught_on": 0},
          "safety_identical": True, "countdown_moved_without_cancel": 0,
-         "r7": {"trusted_minutes": 0, "off_minutes": 0}}
+         "r7": {"trusted_minutes": 0, "off_minutes": 0}, "hours": 0.0,
+         "coverage": {g: {"minutes": 0, "trusted": 0} for g in GROUPS}}
     for r in rows:
         for g in GROUPS:
             t["open_off"][g] += r["open_off"][g]
@@ -325,10 +409,14 @@ def _sum_rows(rows: list) -> dict:
         t["countdown_moved_without_cancel"] += r["countdown"]["moved_without_cancel"]
         t["r7"]["trusted_minutes"] += r["r7"]["trusted_minutes"]
         t["r7"]["off_minutes"] += r["r7"]["off_minutes"]
+        t["hours"] += r.get("hours", 0.0)
+        for g, c in r.get("coverage", {}).items():
+            t["coverage"][g]["minutes"] += c["minutes"]
+            t["coverage"][g]["trusted"] += c["trusted"]
     return t
 
 
-def judge(rows: list, lim: dict, veto: bool, long_wear_sets=("BIG-IDEAs",), r3_key: str = "r3_judged",
+def judge(rows: list, lim: dict, veto: bool, long_wear_sets=("BIG-IDEAS", "ADARP"), r3_key: str = "r3_judged",
           r3_not_judged: bool = False) -> dict:
     """Round 1 fail marks for one set of people (tuning, test, or one dataset).
 
@@ -359,16 +447,40 @@ def judge(rows: list, lim: dict, veto: bool, long_wear_sets=("BIG-IDEAs",), r3_k
                  "lunch_by_motion_off": t["lunch_off"], "lunch_by_motion_on": t["lunch_on"]}
     budget = sum(t["open_on"][g] for g in BUDGET_GROUPS)
     out["offer_budget"] = {"counted": budget, "by_group": {g: t["open_on"][g] for g in BUDGET_GROUPS},
-                           "listed_not_counted": {"unknown": t["open_on"]["unknown"]},
+                           "listed_not_counted": {"unknown": t["open_on"]["unknown"],
+                                                  "unknown_recovery": t["open_on"]["unknown_recovery"],
+                                                  "hyperventilation": t["open_on"]["hyperventilation"]},
                            "long_wear_waking_openings": sum(r["waking_open_on"] for r in rows
                                                             if r["dataset"] in long_wear_sets)}
+    # R1 on the lab test people (Team 3 16.2 N2): any counted opening fails it
+    lab = [r for r in rows if r["dataset"] not in long_wear_sets]
+    lab_counted = sum(r.get("counted_on", sum(r["open_on"][g] for g in BUDGET_GROUPS)) for r in lab)
+    lab_hours = sum(r.get("hours", 0.0) for r in lab)
+    out["R1_lab"] = {"people": len(lab), "hours": round(lab_hours, 2), "counted_openings": lab_counted,
+                     "per_person": {f"{r['dataset']}/{r['subject']}": r.get("counted_on", 0) for r in lab},
+                     "people_with_any": sum(1 for r in lab if r.get("counted_on", 0)),
+                     "per_hour_interval_95": poisson_interval(lab_counted, lab_hours),
+                     "limit": lim.get("R1_lab_max_openings", 0),
+                     "pass": None if not lab else lab_counted <= lim.get("R1_lab_max_openings", 0)}
+    out["hyperventilation"] = {"openings_off": t["open_off"]["hyperventilation"],
+                               "openings_on": t["open_on"]["hyperventilation"],
+                               "note": "Stress-Predict's hyperventilation task: its own line, neither R3 nor R4 (Team 3 16.4)"}
     out["R6"] = {"safety_identical": t["safety_identical"],
                  "countdown_moved_without_cancel": t["countdown_moved_without_cancel"],
                  "pass": t["safety_identical"] and t["countdown_moved_without_cancel"] == 0}
     r7 = t["r7"]
     share = None if not r7["trusted_minutes"] else r7["off_minutes"] / r7["trusted_minutes"]
+    cov = {g: {**c, "share": None if not c["minutes"] else c["trusted"] / c["minutes"]}
+           for g, c in t["coverage"].items() if c["minutes"]}
+    ex = cov.get("exercise", {}).get("share")
+    passed = None if share is None else share <= lim["R7_max_share"]
+    low = passed is True and ex is not None and ex < lim.get("R7_exercise_coverage_min", 0.5)
     out["R7"] = {**r7, "share_off": share, "limit": lim["R7_max_share"], "off_bpm": lim["R7_off_bpm"],
-                 "pass": None if share is None else share <= lim["R7_max_share"]}
+                 "pass": passed, "coverage": cov, "exercise_coverage": ex,
+                 "status": None if passed is None else ("FAIL" if not passed else "pass, low coverage" if low else "pass"),
+                 "per_person_coverage": {f"{r['dataset']}/{r['subject']}": {
+                     g: (None if not c["minutes"] else round(c["trusted"] / c["minutes"], 3))
+                     for g, c in r.get("coverage", {}).items() if c["minutes"]} for r in rows}}
     out["held_back"] = t["held_on"]
     # one person making more than half the openings: report with and without them
     tot = {r["subject"]: sum(r["open_on"].values()) for r in rows}
@@ -479,17 +591,42 @@ def spec_defaults(base: Config, keys) -> dict:
     return out
 
 
+def slope_choice(defaults: dict, cands: list[dict]) -> tuple[dict, str]:
+    """Team 3 16.2 N4: cands[0] is the spec defaults' injected-rise result, then wider fast limits
+    in order. Keep the defaults if they pass (or the grid cannot be judged); otherwise the smallest
+    wider fast limit that passes; never tighter than the defaults."""
+    first = cands[0]["rise_grid"]
+    if not first["judged"]:
+        return defaults, "the injected-rise grid could not be judged (too few quiet minutes or people); spec defaults kept"
+    if first.get("fast_pass") is True:
+        return defaults, "the spec defaults keep at least 90% of injected fast rises; kept"
+    d_fast = float(defaults.get("shape.fast_rise_s", 0.0))
+    passing = [c for c in cands[1:] if c["rise_grid"].get("fast_pass") is True
+               and float(c["overrides"]["shape.fast_rise_s"]) > d_fast]
+    if passing:
+        pick_ = min(passing, key=lambda c: float(c["overrides"]["shape.fast_rise_s"]))["overrides"]
+        return pick_, (f"the spec defaults kept under 90% of injected fast rises; fast limit widened to "
+                       f"{pick_['shape.fast_rise_s']:g} s, the smallest tried value that passes")
+    return defaults, "no wider fast limit kept 90% of injected fast rises; spec defaults kept (never tightened without R3)"
+
+
 def tune_unjudged_r3(recs: list[Recording], base: Config, groups: dict, lim: dict, anxiety: dict,
-                     g: dict, cache: dict, rise_grid: dict | None = None, progress=None) -> dict:
+                     g: dict, cache: dict, rise_grid: dict | None = None, progress=None,
+                     rise_people: dict | None = None) -> dict:
     """Team 3 15.8: the choice when R3 is too few to judge and --allow-unjudged-r3 is passed.
 
     1. Two-signal roll-up and skin-conductance mode: chosen on R3 counted without the slope rule
-       (every stress task of the judged people, no history rule). Among settings that pass R3 and R6,
-       the one that keeps the most stress openings; on a tie, the one that removes more look-alikes.
-    2. Slope settings: chosen on the injected-rise grid (M8) in the tuning people's quiet minutes;
-       at least 90% of fast rises must keep their live offer. Among passing settings, the one that
-       removes the most look-alikes (R4, rules on).
+       (every stress task of the judged people, no history rule), by the usual rule (Team 3 16.2 N3):
+       pass R3 and R6, then remove the most look-alikes, then hold back the fewest. (PR 9 kept the
+       most stress openings, which always picked the loosest setting.)
+    2. Slope settings (Team 3 16.2 N4): the spec defaults stay if they keep at least 90% of the
+       injected fast rises (M8) in the long-wear tuning people's quiet minutes. If they do not, the
+       fast limit is widened to the smallest tried value that passes. The rules are never tightened
+       here, because tightening needs R3.
     3. A group that cannot be judged keeps the spec defaults, never the most-removals setting.
+
+    rise_people: {name: rows with the rules off} for the injected-rise check, normally the
+    long-wear tuning people; without them the lab tuning people are used and the result says so.
     """
     from .shape_round import R5_GRID, r5_grid
     rise_grid = rise_grid or R5_GRID
@@ -504,48 +641,48 @@ def tune_unjudged_r3(recs: list[Recording], base: Config, groups: dict, lim: dic
         a_cands.append({"overrides": ov, "judge": j})
         if progress:
             progress({"group_a": ov})
-    ok = [c for c in a_cands if c["judge"]["R3"]["pass"] is True and c["judge"]["R6"]["pass"]]
-    if ok:
-        best = sorted(ok, key=lambda c: (-(c["judge"]["R3"]["kept_share"] or 0.0), -(c["judge"]["R4"]["removed"] or 0.0)))[0]
-        a_choice, a_why = best["overrides"], "passes R3 (without the slope rule) and R6; keeps the most stress openings"
+    best = choose(a_cands)   # the usual rule (N3), on R3 counted without the slope rule
+    if best is not None:
+        a_choice, a_why = best["overrides"], ("passes R3 (without the slope rule) and R6; removes the most look-alikes, "
+                                              "then holds back the fewest")
     else:
         a_choice = spec_defaults(base, _sub(g, GROUP_A))
         judged = any(not c["judge"]["R3"]["too_few_to_judge"] for c in a_cands)
         a_why = ("no setting passed R3 without the slope rule; spec defaults kept" if judged
                  else "R3 too few to judge even without the slope rule; spec defaults kept")
     out["group_a"] = {"candidates": a_cands, "choice": a_choice, "why": a_why}
-    # group B
-    people_off = {f"{r.dataset}/{r.subject}": cache[(r.dataset, r.subject)] for r in recs if (r.dataset, r.subject) in cache}
-    grids, b_cands = {}, []
-    for ov in grid(_sub(g, GROUP_B)):
+    # group B (Team 3 16.2 N4): the spec defaults unless they fail the injected-rise check
+    if rise_people:
+        people_off, source = rise_people, "long-wear tuning people"
+    else:
+        people_off = {f"{r.dataset}/{r.subject}": cache[(r.dataset, r.subject)] for r in recs
+                      if (r.dataset, r.subject) in cache}
+        source = "lab tuning people (no long-wear tuning people given)"
+    defaults = spec_defaults(base, _sub(g, GROUP_B))
+    d_fast = float(defaults.get("shape.fast_rise_s", base.shape.fast_rise_s))
+    wider = sorted(float(v) for v in g.get("shape.fast_rise_s", []) if float(v) > d_fast)
+    b_cands = []
+    for fast in [d_fast] + wider:
+        ov = {**defaults, "shape.fast_rise_s": fast}
         cfg = with_overrides(base, {**a_choice, **ov})
-        key = cfg.shape.fast_rise_s
-        if key not in grids:
-            grids[key] = r5_grid(people_off, cfg, floor, rise_grid)
-        rg = grids[key]
-        rows = run_people(recs, cfg, groups, lim, anxiety, cache)
-        j = judge(rows, lim, veto=cfg.shape.eda_mode == "veto")
-        b_cands.append({"overrides": ov, "rise_grid": {k: rg[k] for k in ("fast_kept", "fast_cells_judged", "fast_cells",
-                                                                          "judged", "pass")}, "judge": j})
+        rg = r5_grid(people_off, cfg, floor, rise_grid)
+        b_cands.append({"overrides": ov, "rise_grid": {k: rg.get(k) for k in ("fast_kept", "fast_cells_judged", "fast_cells",
+                                                                             "judged", "fast_pass", "slow_pass", "pass")},
+                        "rise_grid_full": rg})
         if progress:
             progress({"group_b": ov})
-    ok = [c for c in b_cands if c["rise_grid"]["pass"] is True and c["judge"]["R6"]["pass"]]
-    if ok:
-        best = sorted(ok, key=lambda c: (-(c["judge"]["R4"]["removed"] or 0.0), c["judge"]["held_back"]))[0]
-        b_choice, b_why = best["overrides"], "keeps at least 90% of injected fast rises; removes the most look-alikes"
-    else:
-        b_choice = spec_defaults(base, _sub(g, GROUP_B))
-        judged = any(c["rise_grid"]["judged"] for c in b_cands)
-        b_why = ("no slope setting kept 90% of injected fast rises; spec defaults kept" if judged
-                 else "the injected-rise grid could not be judged (too few quiet minutes or people); spec defaults kept")
-    out["group_b"] = {"candidates": b_cands, "choice": b_choice, "why": b_why,
-                      "rise_grids": {str(k): v for k, v in grids.items()}}
+        if rg.get("fast_pass") is True or not rg["judged"]:
+            break
+    b_choice, b_why = slope_choice(defaults, b_cands)
+    out["group_b"] = {"candidates": b_cands, "choice": b_choice, "why": b_why, "rise_people": source,
+                      "rise_people_n": len(people_off)}
     out["choice"] = {**a_choice, **b_choice}
     return out
 
 
 def tune(recs: list[Recording], base: Config, groups: dict, lim: dict, anxiety: dict,
-         g: dict | None = None, progress=None, allow_unjudged_r3: bool = False, rise_grid: dict | None = None) -> dict:
+         g: dict | None = None, progress=None, allow_unjudged_r3: bool = False, rise_grid: dict | None = None,
+         rise_people: dict | None = None) -> dict:
     g = g or TUNING_GRID
     cache: dict = {}
     cands = []
@@ -567,7 +704,7 @@ def tune(recs: list[Recording], base: Config, groups: dict, lim: dict, anxiety: 
             why += (". R3 was too few to judge for every setting (the history rule may leave too few WESAD stress "
                     "tasks): see TESTING.md, or pass --allow-unjudged-r3")
         return {"candidates": cands, "choice": None, "r3_unjudged_choice": False, "why": why}
-    fb = tune_unjudged_r3(recs, base, groups, lim, anxiety, g, cache, rise_grid, progress)
+    fb = tune_unjudged_r3(recs, base, groups, lim, anxiety, g, cache, rise_grid, progress, rise_people)
     return {"candidates": cands, "choice": fb["choice"], "r3_unjudged_choice": True, "fallback": fb,
             "why": "R3 too few to judge; chosen by Team 3 15.8 (--allow-unjudged-r3). Two-signal settings: "
                    + fb["group_a"]["why"] + ". Slope settings: " + fb["group_b"]["why"] + "."}

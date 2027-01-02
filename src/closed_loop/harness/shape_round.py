@@ -258,6 +258,17 @@ class ShapeRun:
             r12 = {"openings_outside_stress": o["on"]["outside"], "limit": L.get(r12_key, 0),
                    "waking_hours": round(a["waking_hours"], 1),
                    "pass": o["on"]["outside"] <= L.get(r12_key, 0)}
+            if daily:
+                # Team 3 16.2 N2 (Jan 2): on long-wear data R1 is a rate, counted openings per 16 waking
+                # hours with a 95% interval; it fails only above the limit (1 per 16 waking hours)
+                from .round1 import poisson_interval
+                per = float(L.get("R1_long_wear_per_16h", 1.0))
+                wh = a["waking_hours"]
+                rate = None if wh <= 0 else o["on"]["outside"] / wh * 16.0
+                r12.update({"per_16_waking_hours": None if rate is None else round(rate, 3),
+                            "interval_95": poisson_interval(o["on"]["outside"], wh, 16.0),
+                            "limit": per, "limit_is": "counted openings per 16 waking hours",
+                            "pass": None if rate is None else rate <= per})
             if not daily:
                 r12["full_pass_needs_hours"] = L.get("R2_full_pass_hours", 336)
                 r12["enough_hours"] = a["waking_hours"] >= L.get("R2_full_pass_hours", 336)
@@ -309,13 +320,22 @@ def shape_round(recordings: list[Recording], cfg: Config | None = None, presets:
 
 
 # ---------------------------------------------------------------- Team 3 M8 and M9 (doc 15.7 and 15.8, Jan 1)
-R5_GRID = {"_note": "Team 3 15.7 M8 (Jan 1): injected-rise grid, placeholders",
-           "amps_bpm": [12.0, 20.0, 30.0], "reach70_min": [2, 5, 10, 20, 40], "held_min": [5, 8, 15],
+R5_GRID = {"_note": "Team 3 15.7 M8 (Jan 1) and 16.5 N5 (Jan 2): injected-rise grid, placeholders",
+           "amps_above_floor_bpm": [2.0, 8.0, 18.0],
+           "amps_note": "Team 3 16.5 N5 (Jan 2): rises set from each preset's own floor (floor +2, +8 and +18 bpm); "
+                        "PR 9 used fixed +12, +20 and +30 bpm",
+           "slow_mark_min": 0.95,
+           "slow_mark_note": "Team 3 16.5 N5 (Jan 2, placeholder): any judged slow cell with a slow-mark share under "
+                             "95% fails the grid",
+           "reach70_min": [2, 5, 10, 20, 40], "held_min": [5, 8, 15],
            "per_cell": 20, "min_people": 10, "min_per_cell": 200, "gaps_s": [900.0, 2400.0],
            "fast_reach_max_min": 10, "fast_keep": 0.9, "quiet_before_ramp_min": 10}
 
 R5B = {"_note": "Team 3 15.7 M9 (Jan 1): a step 2 to 3 h before the held window goes to the evening list",
-       "step_before_min": [120, 180], "step_bpm": [10.0, 20.0], "held_min": 10, "per_person": 20}
+       "step_before_min": [120, 180], "step_bpm": [10.0, 20.0], "held_min": 10, "per_person": 20,
+       "placement_note": "Team 3 16.6 N6 (Jan 2): the step is placed 2 to 3 h before the held window starts; only the "
+                         "pre-level, the gap and the held window need quiet minutes, and the 2-h drift window takes "
+                         "any awake minutes with a good signal"}
 
 
 def _rest_of(run: list) -> float | None:
@@ -323,9 +343,17 @@ def _rest_of(run: list) -> float | None:
     return float(np.median(good)) if good else None
 
 
+def _amps(g: dict, floor: float) -> list[float]:
+    if "amps_above_floor_bpm" in g:
+        return [float(floor) + float(x) for x in g["amps_above_floor_bpm"]]
+    return [float(x) for x in g["amps_bpm"]]
+
+
 def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, seed: int = 0) -> dict:
-    """Team 3 M8: rises of +12, +20 and +30 bpm that reach 70% in 2 to 40 min (ramp X / 0.7) and are
-    held 5, 8 or 15 min, injected into each person's own quiet minutes and read by the slope rule.
+    """Team 3 M8: rises of floor +2, +8 and +18 bpm (Team 3 16.5 N5) that reach 70% in 2 to 40 min
+    (ramp X / 0.7) and are held 5, 8 or 15 min, injected into each person's own quiet minutes and
+    read by the slope rule. The grid passes only if at least 90% of fast rises keep their live
+    offer and every judged slow cell keeps the slow-rise mark at least 95% of the time (N5).
 
     people: {name: replay rows with the rules off}. Every gap in ``gaps_s`` reads the same stretches,
     which are long enough for the longest gap (Team 3: a 40-min stretch for both gaps). A cell is
@@ -334,9 +362,9 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
     The ramp is never cut (Team 3 15.9): a stretch holds 10 quiet minutes, the whole ramp and the
     held window, or the pre-level, the longest gap and the held window, whichever is longer (about
     80 min for the 40-min climb; lab recordings are often too short, BIG IDEAs and ADARP are not).
-    When the ramp starts before the pre-level, the pre-level sits on the foot of the ramp: the cell
-    is scored with the usual slow-rise mark and reported on its own line as "longer than the rule's
-    window".
+    A ramp longer than the gap (Team 3 16.5 N5) starts before the gap does, so the pre-level sits on
+    the foot of the ramp: the cell is scored with the usual slow-rise mark and reported on its own
+    line as "longer than the rule's window".
     """
     g = grid or R5_GRID
     pre = int(round(cfg.shape.pre_len_s / 60.0))
@@ -346,7 +374,7 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
     for name, rows in people.items():
         stretches: dict = {}
         for held in g["held_min"]:
-            for amp in g["amps_bpm"]:
+            for amp in _amps(g, floor):
                 for reach in g["reach70_min"]:
                     ramp = int(math.ceil(reach / 0.7))
                     need = max(pre + gap_max + held + 2, int(g.get("quiet_before_ramp_min", 10)) + ramp + held)
@@ -384,7 +412,7 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
         out.append({"gap_s": gap, "amp_bpm": amp, "reach70_min": reach, "held_min": held, "n": n,
                     "people": len(c["people"]), "judged": n >= g["min_per_cell"] and len(c["people"]) >= g["min_people"],
                     "fast_spec": reach <= g["fast_reach_max_min"], "ramp_min": c["ramp_min"],
-                    "longer_than_window": c["ramp_min"] > pre + gap / 60.0,
+                    "longer_than_window": c["ramp_min"] > gap / 60.0,
                     **{f"{k}_share": c[k] / n for k in ("live", "evening", "read_fast", "read_slow", "plateau",
                                                         "slow_mark")}})
     fast = [c for c in out if c["fast_spec"] and c["gap_s"] == float(cfg.shape.pre_gap_s)]
@@ -399,36 +427,92 @@ def r5_grid(people: dict, cfg: Config, floor: float, grid: dict | None = None, s
                 sum(c["slow_mark_share"] * c["n"] for c in cs) / n}
     slow_report = {"within_window": slow_line([c for c in slow if not c["longer_than_window"]]),
                    "longer_than_the_rules_window": slow_line([c for c in slow if c["longer_than_window"]])}
+    slow_min = float(g.get("slow_mark_min", 0.95))
+    slow_here = [c for c in slow if c["gap_s"] == float(cfg.shape.pre_gap_s)]
+    slow_failing = [{k: c[k] for k in ("amp_bpm", "reach70_min", "held_min", "slow_mark_share")}
+                    for c in slow_here if c["slow_mark_share"] < slow_min]
+    fast_pass = None if not fast or len(fast_judged) < len(fast) or kept is None else kept >= g["fast_keep"]
+    slow_pass = None if not slow_here else not slow_failing
+    if fast_pass is None:
+        passed = None
+    elif fast_pass is False or slow_pass is False:
+        passed = False
+    else:
+        passed = True
     return {"cells": out, "people": len(people), "slow_rises": slow_report, "fast_kept": kept, "fast_keep_limit": g["fast_keep"],
             "fast_cells_judged": len(fast_judged), "fast_cells": len(fast),
             "judged": bool(fast) and len(fast_judged) == len(fast),
-            "pass": None if not fast or len(fast_judged) < len(fast) or kept is None else kept >= g["fast_keep"]}
+            "amps_bpm": _amps(g, floor), "fast_pass": fast_pass, "slow_pass": slow_pass,
+            "slow_mark_limit": slow_min, "slow_cells_judged": len(slow_here), "slow_cells_failing": slow_failing,
+            "pass": passed}
+
+
+def awake_stretches(rows: list, need_min: int, quiet_tail_min: int) -> tuple[list, list]:
+    """Team 3 16.6 N6: unbroken runs of awake minutes, and every place (run, end) where a window of
+    need_min minutes ends whose last quiet_tail_min minutes are quiet (still, no stress, at most 20%
+    poor). The earlier minutes only need to be awake: a minute without a good signal is None, so it
+    does not count as good."""
+    by: dict = {}
+    for r in rows:
+        by.setdefault(int(r["t"] // 60.0), []).append(r)
+    runs, cur, last = [], [], None
+    for m in sorted(by):
+        rs = by[m]
+        awake = not any(r.get("asleep") for r in rs)
+        quiet = awake and all(r.get("motion") == "still" for r in rs) and all(r.get("event") != "during" for r in rs)
+        hrs = [r["hr"] for r in rs if r.get("hr") is not None and r.get("grade") != "poor"]
+        if not awake or (last is not None and m != last + 1):
+            if len(cur) >= need_min:
+                runs.append(cur)
+            cur = []
+        if awake:
+            cur.append((float(np.median(hrs)) if hrs else None, quiet))
+        last = m
+    if len(cur) >= need_min:
+        runs.append(cur)
+    places = []
+    for i, run in enumerate(runs):
+        q = np.array([bool(x) for _, x in run], int)
+        none = np.array([h is None for h, _ in run], int)
+        cq, cn = np.concatenate([[0], np.cumsum(q)]), np.concatenate([[0], np.cumsum(none)])
+        for e in range(need_min, len(run) + 1):
+            a = e - quiet_tail_min
+            if cq[e] - cq[a] == quiet_tail_min and cn[e] - cn[a] <= 0.2 * quiet_tail_min:
+                places.append((i, e))
+    return [[h for h, _ in r] for r in runs], places
 
 
 def r5b_step(people: dict, cfg: Config, floor: float, spec: dict | None = None, seed: int = 0) -> dict:
-    """Team 3 M9 (R5b): heart rate steps up 2 to 3 h before the held window and stays up. The rise over
-    the pre-level is then small, so the moment must go to the evening list (drift guard or plateau),
-    never a live offer. Also checked: a drift window with under 60 good minutes never blocks by itself."""
+    """Team 3 M9 (R5b): heart rate steps up 2 to 3 h before the held window starts and stays up. The
+    rise over the pre-level is then small, so the moment must go to the evening list (drift guard or
+    plateau), never a live offer. Also checked: a drift window with under 60 good minutes never
+    blocks by itself.
+
+    Team 3 16.6 N6 (Jan 2): only the pre-level, the gap and the held window need quiet minutes
+    (about 60 to 70); the minutes before them, the 2-h drift window included, are any awake minutes,
+    with good-signal minutes counted as good. PR 9 needed about 3 h of unbroken quiet minutes."""
     s = spec or R5B
     sc = replace(cfg.shape, rise_slope=True)
     held = int(s["held_min"])
     rng = np.random.default_rng(seed)
     res = {"n": 0, "people": 0, "evening": 0, "live": 0, "by_drift_guard": 0, "by_plateau": 0,
            "thin_guard_n": 0, "thin_guard_blocked": 0}
+    quiet_tail = int(round((sc.pre_len_s + sc.pre_gap_s) / 60.0)) + held
+    need = max(max(s["step_before_min"]) + held, quiet_tail + int(round(sc.drift_s / 60.0))) + 2
+    res["needs_minutes"] = {"quiet": quiet_tail, "awake_in_all": need}
     for name, rows in people.items():
-        need = max(s["step_before_min"]) + held + 2
-        runs = quiet_stretches(rows, need)
-        if not runs:
+        runs, places = awake_stretches(rows, need, quiet_tail)
+        if not places:
             continue
         res["people"] += 1
-        rest = _rest_of([x for r in runs for x in r])
+        rest = _rest_of([x for i, e in places[::max(1, len(places) // 50)] for x in runs[i][e - quiet_tail:e]])
         for _ in range(int(s["per_person"])):
-            run = runs[int(rng.integers(len(runs)))]
-            i0 = int(rng.integers(0, len(run) - need + 1))
-            quiet = run[i0:i0 + need]
+            ri, e = places[int(rng.integers(len(places)))]
+            quiet = runs[ri][e - need:e]
             before = int(rng.integers(min(s["step_before_min"]), max(s["step_before_min"]) + 1))
             amp = float(rng.uniform(min(s["step_bpm"]), max(s["step_bpm"])))
-            k = need - before
+            # the step comes `before` minutes before the held window starts (N6; PR 9 counted from its end)
+            k = need - held - before
             rows_m = [Minute(60.0 * (i + 1), None if x is None else x + (amp if i >= k else 0.0), True)
                       for i, x in enumerate(quiet)]
             t1 = rows_m[-1].t

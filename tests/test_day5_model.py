@@ -158,8 +158,11 @@ def test_no_rise_takes_the_slow_rise_path_as_a_plateau():
 def test_team_3_pre_gap_reads_long_ramps_as_fast():
     # Day 5 finding, fixed by Team 3's 40 min gap: with the old 15 min gap, a 30 min ramp
     # starts before the pre-level ends, so only its last part is timed and it reads as fast
-    v = slope(flat_then(30, 30.0), pre_gap_s=900, drift_max_above_rest_bpm=99)
+    v = slope(flat_then(30, 30.0), pre_gap_s=900, drift_max_above_rest_bpm=99, t20_rule="last_below")
     assert v.onset == FAST
+    # Team 3 16.2 N1 searches for the 20% minute from the start of the pre-level stretch, so the
+    # same ramp is timed whole and reads slow even with the old 15 min gap
+    assert slope(flat_then(30, 30.0), pre_gap_s=900, drift_max_above_rest_bpm=99).onset != FAST
 
 
 def test_per_person_limit_after_three_episode_days_capped_at_40_min():
@@ -414,7 +417,8 @@ def test_team_3_gap_can_give_slow_rises_a_live_offer_without_the_margin():
     # Day 5 finding (OPEN_QUESTIONS): with only 37 quiet minutes of history (so the drift guard
     # has little to go on) and the 15 min gap, a 30 min ramp is timed from inside the ramp and
     # read as fast
-    cfg = replace(ShapeConfig(rise_slope=True), pre_gap_s=900, drift_max_above_rest_bpm=99)
+    cfg = replace(ShapeConfig(rise_slope=True), pre_gap_s=900, drift_max_above_rest_bpm=99,
+                  t20_rule="last_below")  # the PR 9 reading; the Jan 2 median rule is tested below
     quiet = [66.0] * 37
     rows = inject_rise(quiet, 0.0, 26, 22.0, 10)
     t1 = rows[-1].t
@@ -457,3 +461,31 @@ def test_r5_late_jumps_keep_their_offer_with_the_40_min_gap():
     rows = fake_rows(6 * 240)
     bk = sr.r5_injections(rows, Config(), 20.0, 200, 2400)["by_kind"]
     assert bk["late_jump"]["pass"] == 200 and bk["slow"]["read_slow"] == 200 and bk["slow"]["pass"] == 200
+
+
+# ---------------------------------------------------------------- Team 3 16.2 N1 (Jan 2)
+def _fast_share(rule, ramp, amp, sd, n=300, seed=7):
+    import numpy as np
+    from dataclasses import replace as _r
+    from closed_loop.config import Config as _C
+    from closed_loop.shape_rules import FAST, inject_rise as _inj, rise_slope as _rs
+    c = _r(_C().shape, t20_rule=rule)
+    rng = np.random.default_rng(seed)
+    held = 10
+    total = int((c.pre_len_s + c.pre_gap_s) / 60) + held + 5
+    k = 0
+    for _ in range(n):
+        rows = _inj(list(70 + rng.normal(0, sd, total)), 0.0, ramp, amp, held)
+        t1 = rows[-1].t
+        k += _rs(rows, t1 - 60 * held, t1, None, 0.0, c).onset == FAST
+    return k / n
+
+
+def test_noisy_minutes_no_longer_make_a_slow_rise_read_fast():
+    """Team 3 16.2 N1: 14 bpm over 40 min with 3 bpm minute-to-minute noise read fast 91% of the time."""
+    assert _fast_share("last_below", 40, 14, 3.0) > 0.8           # the PR 9 reading, kept as a setting
+    assert _fast_share("median", 40, 14, 3.0) < 0.45               # Team 3 measured 34%
+    assert _fast_share("median", 40, 20, 3.0) < 0.2                # Team 3: 9%
+    assert _fast_share("median", 40, 14, 1.5) < 0.05               # Team 3: 1%
+    for ramp in (5, 8):                                            # fast rises still read fast
+        assert _fast_share("median", ramp, 14, 3.0) >= 0.97
