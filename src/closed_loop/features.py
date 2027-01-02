@@ -63,6 +63,14 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
         on_wrist=window.on_wrist,
         night_fraction=window.night_fraction,
     )
+    e = cfg.escalation
+    tw, f.twist_tremor = motion.twist_check(
+        window.acc, s.acc_fs, e.twist_min_deg, e.twist_within_s, steady_s=e.twist_steady_s,
+        steady_deg=e.twist_steady_deg, min_turn_s=e.twist_min_turn_s, turns_min=e.twist_turns_min,
+        turns_max=e.twist_turns_max, tremor_max_hz=e.tremor_max_hz)
+    if tw is not None:
+        f.twist_end_t = window.t_end - len(window.acc) / s.acc_fs + tw
+    f.steady_walking = motion.steady_walking(window.acc, s.acc_fs, e.walk_span_s, e.walk_min_steps, e.walk_max_cv)
 
     x = bandpass(window.ppg, s.ppg_fs, *s.ppg_band_hz)
     raw_peaks = _drop_motor_peaks(detect_peaks(x, s.ppg_fs, s), window.motor_on, s.ppg_fs, s.acc_fs)
@@ -96,7 +104,8 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
     pq = cfg.pulse_quality
     if pq.enabled:
         # Team 2 section 16: one quality record per 10 s part (likeness, agreement, motion as context)
-        recs = pulse_quality.grade_parts(x, peaks, acc_kept, s, pq, pulses, raw=np.asarray(window.ppg, float))
+        recs = pulse_quality.grade_parts(x, peaks, acc_kept, s, pq, pulses, raw=np.asarray(window.ppg, float),
+                                         t_end=window.t_end)
         f.template_learned = pulses.learned if pulses is not None else False
         f.quality_records = [r.as_dict() for r in recs]
         f.pulse_grade = pulse_quality.summary_grade(recs, s.grade_min_usable_subwindows)
@@ -114,6 +123,7 @@ def extract(window: SensorWindow, cfg: Config, template: WaveformModel | None = 
     f.signal_grade = g.summary(s.grade_min_usable_subwindows)
     known = [v for v in g.snr_db if v is not None]
     f.snr_db = float(np.median(known)) if known else None
+    f.snr_parts = tuple(g.snr_db)
 
     if bq is not None and f.signal_grade != grade_mod.POOR:
         # Only beats that end inside a usable 10 s part count.

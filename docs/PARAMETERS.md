@@ -210,17 +210,34 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `settle_trend_window_s` | `300.0` | **needs-review** | Developer guess: the trend is the slope of heart rate over the last 5 minutes |
 | `settle_max_slope_bpm_per_min` | `0.0` | **needs-review** | Developer guess: flat or falling counts as trending toward baseline |
 | `responsive_timeout_s` | `60.0` | **needs-review** | Team 1, Phase B day 6 (Jan 1), no-calm step: wait for each responsiveness try; the second try is one stronger vibration with sound (Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2)); placeholder |
-| `movement_counts_as_response` | `True` | **needs-review** | Team 1, Phase B day 6 (Jan 1), no-calm step and Team 3 R6: any tap or purposeful movement is a response and cancels the countdown |
+| `response_kinds` | `('touch', 'double_twist', 'walking')` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2, starting numbers to test): a touch, a prompted double wrist twist, or 30 s of steady walking once no hard sign holds; other movement never counts (limb jerks in fainting, Lempert 1994) |
+| `movement_counts_as_response` | `False` | **needs-review** | PR 9 rule (any movement counts), off since Team 1 and Team 2's day 7 check (Jan 2) |
+| `twist_min_deg` | `60.0` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2): a wrist turn is at least 60 degrees, starting number to test |
+| `twist_within_s` | `3.0` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2): two to four alternating turns within 3 s |
+| `twist_steady_s` | `1.0` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2, proposal until bench-tested with volunteers): wrist steady 1 s before and after the twist |
+| `twist_steady_deg` | `10.0` | **needs-review** | Developer placeholder for Team 2's 'steady' (Jan 2): roll range within 10 degrees |
+| `twist_min_turn_s` | `0.15` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2, proposal): each turn at least 0.15 s; faint jerks last under 0.1 s each |
+| `twist_turns_min` | `2` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2, proposal): two to four turns count |
+| `twist_turns_max` | `4` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2, proposal): two to four turns count |
+| `tremor_max_hz` | `3.0` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2, proposal): steady repeats faster than 3 a second are logged as tremor and never count |
+| `walk_span_s` | `30.0` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2): steady walking for 30 s |
+| `walk_min_steps` | `40` | **needs-review** | Team 2 sensing doc 17.3 (Jan 2): about 40 even steps in 30 s |
+| `walk_max_cv` | `0.25` | **needs-review** | developers' reading of 'even steps' (Jan 2): step gaps vary by at most 25%; for Team 2 to set |
 | `extra_rounds_max` | `1` | **needs-review** | Team 1, Phase B day 6 (Jan 1), no-calm step: at most one extra breathing round on the not-yet path |
 | `offer_crisis_line` | `True` | **needs-review** | Team 1, Phase B day 6 (Jan 1), no-calm step: optional 'talk to someone now (call or text 988)' screen; US only, a clinician should confirm |
 | `crisis_line` | `'988'` | **needs-review** | Team 1, Phase B day 6 (Jan 1), no-calm step: US 988 Suicide and Crisis Lifeline (call or text); other countries need their own number |
+| `crisis_line_countries` | `('US', 'CA')` | **needs-review** | Team 1 review, Phase B day 7 (Jan 2): 988 reaches the US and Canada only; whether to offer it is bennu's choice |
 | `low_hr_bpm` | `40.0` | **needs-review** | Team 1, Phase B day 6 (Jan 1), no-calm step: low hard sign, under about 40 bpm; a cardiologist sets the number |
 | `low_hr_below_rest_bpm` | `20.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): and more than 20 bpm under the person's own time-of-day resting median |
 | `low_hr_hold_s` | `60.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): low heart rate held at least 1 minute, both estimates agreeing, awake |
 | `pulse_lost_good_before_s` | `120.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): a lost pulse counts only with a good signal just before the loss; developer guess for 'just before' |
-| `sudden_fall_bpm` | `30.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): a fall of more than 30 bpm counts as a hard sign (a faint can look like easing) |
+| `sudden_fall_bpm` | `30.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1), amended in 16.3 (Jan 2): a fall of at least 30 bpm within 2 minutes, one of four conditions. Team 1 had not reviewed the Jan 1 rule before Jan 2; their day 7 check asked that it count only when the rate ends below resting, and Team 3 amended it along that line. A cardiologist sets the numbers |
 | `sudden_fall_window_s` | `120.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): within 2 minutes |
 | `asleep_min_s` | `300.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): 'asleep' needs at least 5 minutes of sleep-like stillness |
+| `hard_signs_while_asleep` | `True` | **needs-review** | Team 1 review, Phase B day 7 (Jan 2): a faint can look like sleep, so hard signs stay on while asleep |
+| `sudden_fall_below_rest_bpm` | `10.0` | **needs-review** | Team 3 doc section 16.3 (Jan 2), placeholder for a cardiologist: the fall must end at least 10 bpm under the wearer's own resting level; in 149 tilt-table faints the rate fell a median 65 bpm to a median low of 35 (Team 3 ref 68) |
+| `sudden_fall_agree_s` | `30.0` | **needs-review** | Team 3 doc section 16.3 (Jan 2), placeholder for a cardiologist: both estimates agree on the new rate for at least 30 s (guards partly against a halved-rate error) |
+| `sudden_fall_awake_only` | `True` | **needs-review** | Team 3 doc section 16.3 (Jan 2): the fall counts only while the wearer is awake (asleep means asleep_min_s of sleep-like stillness, Team 1 day 7) |
 | `recheck_s` | `300.0` | **needs-review** | Team 3 doc section 15.7 (Jan 1, agreed with Teams 1 and 2): with no answer and no hard sign, check again every 5 minutes; no call |
 | `raised_above_rest_bpm` | `10.0` | **needs-review** | Developer guess: heart rate within 10 bpm of the person's resting level counts as easing for the contact rule |
 | `easing_slope_bpm_per_min` | `0.5` | **needs-review** | Developer guess: a fall faster than 0.5 bpm per minute over the trend window counts as easing |
@@ -307,7 +324,7 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `max_delay_h` | `36.0` | team-default | Team 1 review, Phase B day 5 (Dec 31): ignore answers older than about 36 hours for level updates |
 | `panic_min_symptoms` | `4` | team-default | Team 3 doc section 14.5 (Dec 31) and Team 1/Team 3 (Jan 1): an episode with fewer than 4 symptoms moves neither level |
 | `slow_building_counts` | `True` | team-default | Team 1 day 6 and Team 3 conditions (Jan 1): a full-symptom episode the wearer confirms counts even without a fast build-up; fast or slow is read from heart rate only |
-| `slow_building_weight` | `'same'` | **needs-review** | Team 3 (Jan 1): a slow-building episode moves the episode level the same as a fast one; Team 1 asked for the evening weight (1/16). 'same' until they agree |
+| `slow_building_weight` | `'same'` | team-default | Team 3 (Jan 1) and Team 1 review, Phase B day 7 (Jan 2): a slow-building episode moves the episode level the same as a fast one |
 | `one_move_per_day` | `True` | team-default | Team 1 review, Phase B day 5 (Dec 31): each level moves at most once a day (bad-day drift) |
 | `ordinary_from_auto` | `False` | **needs-review** | Team 1 day 5 counts passive context (rises with steps) for the ordinary level; Team 3 on Dec 31 said only the wearer's own labels move the levels. Off until they agree |
 | `episode_merge_s` | `1800.0` | team-default | Team 1 review, Phase B day 5 (Dec 31): a live tap and an evening moment within 30 min are one episode |
@@ -332,7 +349,9 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `agree_frac` | `0.1` | team-default | Team 2 sensing doc section 16 (Dec 31, starting value) and Team 3 Part A: or within 10% |
 | `minute_min_pass` | `5` | team-default | Team 3 doc section 14.3 (Dec 31): a minute agrees when 5 of its 6 ten-second parts pass; fewer is unknown. Replay also runs 4 of 6 |
 | `cold_start_cap` | `True` | team-default | Team 2 sensing doc 17.1 item 1 (Jan 1): no good grade, fair at most, until a template has been learned from still parts; the probe found running graded good at cold start |
-| `cold_start_min_beats` | `30` | developer | Developer placeholder (Jan 1); Team 2 to set: about half a minute of still, passing beats before the template counts as learned |
+| `cold_start_min_beats` | `60` | **needs-review** | Team 2 sensing doc 17.3 item 6 (Jan 2) proposal, needs review on PPG-DaLiA: 60 beats of still, passing parts (was 30, one still minute) |
+| `cold_start_min_parts` | `3` | **needs-review** | Team 2 sensing doc 17.3 item 6 (Jan 2) proposal, needs review: the 60 beats come from at least 3 separate 10 s still parts |
+| `cold_start_moving` | `'poor'` | team-default | Team 2 sensing doc 17.3 item 2 (Jan 2): before a template is learned, a part that is not still is poor, not fair |
 | `hold_offers_until_learned` | `True` | team-default | Team 3 doc 15.6 (Jan 1): no gentle offer until a template is learned from still minutes; the safety path is not held |
 | `motion_cap` | `True` | team-default | Team 2 sensing doc 17.1 item 3 and section 16 step 7 (Jan 1): moving means fair at most |
 | `good_agree_bpm` | `5.0` | team-default | Team 2 sensing doc 17.1 item 6 and section 16 step 5 (Jan 1): good needs the two heart-rate estimates within 5 bpm |
@@ -341,7 +360,10 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `rhythm_lock_band_share` | `0.3` | team-default | Team 2 sensing doc section 16 step 3 (Dec 31): 30% of the 0.5 to 3.5 Hz band power, used with the peak_over_band rule |
 | `contact_check` | `True` | team-default | Team 2 sensing doc 17.1 item 7 and section 16 step 2 (Jan 1): a contact check for clipping and low amplitude |
 | `clip_frac` | `0.05` | developer | Developer placeholder (Jan 1); Team 2 to set: 5% of raw samples sitting at the part extremes counts as clipped |
-| `low_amplitude_frac` | `0.2` | developer | Developer placeholder (Jan 1); Team 2 to set: a pulse under 20% of the person's usual size counts as poor contact |
+| `low_amplitude_frac` | `0.25` | **needs-review** | Team 2 sensing doc 17.3 item 4 (Jan 2) proposal, needs review: a pulse under 25% of the person's usual size counts as poor contact (was 20%) |
+| `usual_size_span_s` | `86400.0` | **needs-review** | Team 2 sensing doc 17.3 item 4 (Jan 2) proposal, needs review: usual size is the median over the last 24 h (spec 16 said 7 days; PR 9 used about 10 min) |
+| `usual_size_from` | `'good'` | **needs-review** | Team 2 sensing doc 17.3 item 4 (Jan 2) proposal, needs review: usual size learned from still parts graded good |
+| `usual_size_min_parts` | `6` | developer | Developer placeholder (Jan 2): 6 parts before the size check runs |
 | `hrv_needs_good_s` | `60.0` | team-default | Team 2 sensing doc 17.1 item 4 and section 16 step 8 (Jan 1): with the new grade on, HRV only from runs of good parts lasting 60 s or more |
 
 ## shape
@@ -358,7 +380,8 @@ Status: **published** = taken from a paper; **team-default** = a team's stated s
 | `late_jump_s` | `180.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): a late jump is the last 3 minutes |
 | `late_jump_frac` | `0.5` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): rising by half the total rise or more counts as fast |
 | `late_jump_median_s` | `120.0` | team-default | Team 3 doc 15.1 M5 and 15.2 (Jan 1): the median of the last 2 minutes against the median of the 2 minutes ending 3 minutes earlier |
-| `t20_rule` | `'last_below'` | team-default | Team 3 doc 15.1 M1 (Jan 1): t20 is the last minute at or below pre-level + 20% of the rise, before the 70% minute; first_above was PR 8 |
+| `t20_rule` | `'median'` | team-default | Team 3 doc 16.2 N1 (Jan 2): both crossings on a 3-minute running median; the 20% minute is the last at or below 20% before the held window, searched from the start of the pre-level stretch, then the first 70% minute after it. last_below was PR 9 (15.1 M1), first_above PR 8 |
+| `crossing_median_s` | `180.0` | team-default | Team 3 doc 16.2 N1 (Jan 2): a 3-minute running median; in their test it cut a 14 bpm rise over 40 min read fast from 91% to 34% with 3 bpm noise |
 | `plateau_rise_bpm` | `5.0` | team-default | Team 3 doc 15.2 (Jan 1, default): a rise under 5 bpm over the pre-level takes the slow-rise path and is logged as plateau |
 | `drift_stat` | `'median'` | team-default | Team 3 doc 15.1 M2 (Jan 1): the drift guard uses the median of the 2 hours, so one burst cannot trip it; mean was PR 8 |
 | `slow_extra_bpm` | `5.0` | team-default | Team 3 doc section 14.2 (Dec 31, starting value): a slow rise gets a live offer only if it clears the gate by 5 bpm more for the whole window |

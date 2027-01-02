@@ -175,3 +175,147 @@ def assess(acc: np.ndarray, cfg: SignalConfig, motor_on: np.ndarray | None = Non
         trembling = False  # shaking while also moving the arm: treat as movement
     rhythmic = is_rhythmic(acc, cfg) if mclass != MotionClass.STILL else False
     return MotionResult(mclass, intensity, trembling, rhythmic, tremor_share, swing_share)
+
+
+# ---- Team 2 sensing doc 17.3 (Jan 2): what counts as a response during the countdown -------------
+def roll_deg(acc: np.ndarray, fs: float, smooth_s: float = 0.2) -> np.ndarray:
+    """Wrist roll in degrees from the gravity direction (x across the wrist, z out of its back).
+
+    A turn of the forearm (palm up, palm down) swings gravity between z and y; arm swing and
+    limb jerks change it much less than 60 degrees.
+    """
+    a = np.asarray(acc, dtype=float)
+    if a.ndim != 2 or a.shape[1] < 3 or not len(a):
+        return np.zeros(len(a))
+    n = max(int(round(smooth_s * fs)), 1)
+    k = np.ones(n) / n
+    ay = np.convolve(a[:, 1], k, mode="same")
+    az = np.convolve(a[:, 2], k, mode="same")
+    return np.degrees(np.unwrap(np.arctan2(ay, az)))
+
+
+def twist_check(acc: np.ndarray, fs: float, min_deg: float = 60.0, within_s: float = 3.0,
+                settle_deg: float = 10.0, steady_s: float = 1.0, steady_deg: float = 10.0,
+                min_turn_s: float = 0.15, turns_min: int = 2, turns_max: int = 4,
+                tremor_max_hz: float = 3.0) -> tuple[float | None, bool]:
+    """Find a deliberate double wrist twist: (seconds from the window's start to its end, tremor seen).
+
+    Team 2 sensing 17.3 (Jan 2, proposals until bench-tested with volunteers):
+    - ``turns_min`` to ``turns_max`` turns in alternating directions, first turn's start to last
+      turn's end within ``within_s``;
+    - each turn at least ``min_deg`` and at least ``min_turn_s`` long;
+    - the wrist steady (roll range within ``steady_deg``) for ``steady_s`` before and after;
+    - steady repeats faster than ``tremor_max_hz`` a second are tremor: they never count and the
+      second value is True so the caller can log it.
+    A turn starts when the roll leaves its resting angle by ``settle_deg`` and ends when it comes
+    within ``settle_deg`` of its next resting angle. Severe tremor turns the wrist under half a
+    degree and faint jerks last under 0.1 s, so neither meets these numbers (Team 2 17.3).
+    """
+    r = roll_deg(acc, fs, smooth_s=0.05)
+    n = len(r)
+    if n < 3:
+        return None, False
+    piv: list[int] = []
+    lo = hi = ext = 0
+    direction = 0
+    for i in range(1, n):
+        if direction == 0:
+            lo = i if r[i] < r[lo] else lo
+            hi = i if r[i] > r[hi] else hi
+            if r[i] - r[lo] >= min_deg:
+                piv, direction, ext = [lo], 1, i
+            elif r[hi] - r[i] >= min_deg:
+                piv, direction, ext = [hi], -1, i
+        elif direction == 1:
+            if r[i] > r[ext]:
+                ext = i
+            elif r[ext] - r[i] >= min_deg:
+                piv.append(ext)
+                direction, ext = -1, i
+        else:
+            if r[i] < r[ext]:
+                ext = i
+            elif r[i] - r[ext] >= min_deg:
+                piv.append(ext)
+                direction, ext = 1, i
+    if direction != 0:
+        piv.append(ext)
+    legs = []  # (start, end) sample index of each turn
+    for k in range(len(piv) - 1):
+        a, c = piv[k], piv[k + 1]
+        st = a
+        while st < c and abs(r[st] - r[a]) < settle_deg:
+            st += 1
+        en = st
+        while en < c and abs(r[en] - r[c]) >= settle_deg:
+            en += 1
+        legs.append((st, en))
+    tremor = False
+    for j in range(len(legs) - 2):  # three or more fast alternating turns in a row
+        d = (legs[j + 2][1] - legs[j][0]) / fs
+        if d > 0 and 1.5 / d > tremor_max_hz:
+            tremor = True
+    w = max(int(round(steady_s * fs)), 1)
+
+    def steady(i0, i1):
+        if i0 < 0 or i1 > n or i1 - i0 < w:
+            return False
+        seg = r[i0:i1]
+        return float(seg.max() - seg.min()) <= steady_deg
+
+    found = None
+    for j in range(len(legs)):
+        for m in range(turns_min, turns_max + 1):
+            if j + m > len(legs):
+                break
+            grp = legs[j:j + m]
+            st, en = grp[0][0], grp[-1][1]
+            if (en - st) / fs > within_s:
+                continue
+            if any((e - s) / fs < min_turn_s for s, e in grp):
+                continue
+            if m >= 2 and (m / 2) / max((en - st) / fs, 1e-9) > tremor_max_hz:
+                continue
+            if not steady(st - w, st) or not steady(en, en + w):
+                continue
+            found = en / fs
+    return found, tremor
+
+
+def double_twist_end(acc: np.ndarray, fs: float, min_deg: float = 60.0, within_s: float = 3.0,
+                     settle_deg: float = 10.0, **kw) -> float | None:
+    """Seconds from the window's start to the end of the last deliberate double twist, or None."""
+    return twist_check(acc, fs, min_deg, within_s, settle_deg, **kw)[0]
+
+
+def steady_walking(acc: np.ndarray, fs: float, span_s: float = 30.0, min_steps: int = 40,
+                   max_cv: float = 0.25, band=(1.2, 3.0)) -> bool:
+    """Steady walking over the last ``span_s``: at least ``min_steps`` even steps (Team 2 17.3).
+
+    Steps are peaks of the acceleration vector's size in the stepping band; even means the gaps
+    between steps vary by at most ``max_cv`` (coefficient of variation).
+    """
+    from .filters import bandpass
+    a = np.asarray(acc, dtype=float)
+    n = int(round(span_s * fs))
+    if a.ndim != 2 or len(a) < n or n < 10:
+        return False
+    m = magnitude(a[-n:])
+    m = m - np.mean(m)
+    if np.std(m) < 0.02:
+        return False
+    try:
+        x = bandpass(m, fs, band[0], band[1])
+    except Exception:
+        return False
+    thr = 0.5 * np.std(x)
+    gap = int(fs / band[1])
+    peaks = [i for i in range(1, len(x) - 1) if x[i] > thr and x[i] >= x[i - 1] and x[i] > x[i + 1]]
+    kept = []
+    for p in peaks:
+        if not kept or p - kept[-1] >= gap:
+            kept.append(p)
+    if len(kept) < min_steps:
+        return False
+    d = np.diff(kept)
+    return bool(np.std(d) / np.mean(d) <= max_cv)

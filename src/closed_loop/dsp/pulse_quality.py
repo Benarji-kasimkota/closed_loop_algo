@@ -129,29 +129,62 @@ def two_pass_template(rows: np.ndarray, cfg: PulseQualityConfig) -> np.ndarray |
 
 
 class RecentPulses:
-    """The person's recent good pulses (Team 2 step 1)."""
+    """The person's recent good pulses (Team 2 step 1).
+
+    Windows overlap (60 s, every 10 s), so one 10 s part is seen up to six times. When the
+    part's clock time is known, each part is learned once (Team 2 17.3 item 6: "60 beats from
+    3 separate still parts" must not be met by one part seen six times).
+    """
 
     def __init__(self, cfg: PulseQualityConfig):
         self.cfg = cfg
         self.rows: deque = deque(maxlen=cfg.template_beats)
         self._template: np.ndarray | None = None
         self.n_learned = 0  # beats learned from still, passing parts
-        self.amplitudes: deque = deque(maxlen=60)  # recent good parts' pulse size (contact check)
+        self.n_parts = 0  # separate still, passing parts learned from
+        self._seen: deque = deque(maxlen=64)  # clock times of parts already learned
+        # (clock time or None, pulse size) of still parts (contact check, Team 2 17.3 item 4)
+        self.amplitudes: deque = deque(maxlen=max(cfg.usual_size_min_parts, int(cfg.usual_size_span_s / 10.0) + 1))
+        self._amp_seen: deque = deque(maxlen=64)
 
     @property
     def learned(self) -> bool:
-        """Team 2 17.1 item 1: a template learned from enough still beats."""
-        return self._template is not None and self.n_learned >= self.cfg.cold_start_min_beats
+        """Team 2 17.1 item 1 and 17.3 item 6: a template learned from enough still beats,
+        from enough separate parts."""
+        return (self._template is not None and self.n_learned >= self.cfg.cold_start_min_beats
+                and self.n_parts >= self.cfg.cold_start_min_parts)
 
     @property
     def template(self) -> np.ndarray | None:
         return self._template
 
-    def learn(self, rows: np.ndarray) -> None:
+    def seen(self, t: float | None) -> bool:
+        return t is not None and any(abs(t - u) < 1.0 for u in self._seen)
+
+    def learn(self, rows: np.ndarray, n_parts: int = 1, times: list | None = None) -> None:
         for r in rows:
             self.rows.append(r)
         self.n_learned += len(rows)
+        self.n_parts += n_parts
+        for t in times or []:
+            if t is not None:
+                self._seen.append(t)
         self._template = two_pass_template(np.asarray(self.rows), self.cfg)
+
+    def add_size(self, t: float | None, size: float) -> None:
+        if t is not None:
+            if any(abs(t - u) < 1.0 for u in self._amp_seen):
+                return
+            self._amp_seen.append(t)
+        self.amplitudes.append((t, float(size)))
+
+    def usual_size(self, now: float | None = None) -> float | None:
+        """Median pulse size over the last usual_size_span_s (all kept sizes when clock time is unknown)."""
+        span = self.cfg.usual_size_span_s
+        vals = [a for (t, a) in self.amplitudes if now is None or t is None or now - t <= span]
+        if len(vals) < self.cfg.usual_size_min_parts:
+            return None
+        return float(np.median(vals))
 
 
 def _beat_hr(peak_times_s: np.ndarray) -> float | None:
@@ -182,7 +215,7 @@ def _arm_rhythm(pa: np.ndarray, sig: SignalConfig, cfg: PulseQualityConfig) -> t
     raise ValueError(f"unknown pulse_quality.rhythm_lock_share_rule: {cfg.rhythm_lock_share_rule}")
 
 
-def _contact_bad(raw_seg: np.ndarray | None, seg: np.ndarray, recent: RecentPulses | None,
+def _contact_bad(raw_seg: np.ndarray | None, seg: np.ndarray, usual: float | None,
                  cfg: PulseQualityConfig) -> bool:
     """Team 2 17.1 item 7: clipping (samples stuck at the part's extremes) or a pulse far
     smaller than the person's usual size."""
@@ -193,18 +226,22 @@ def _contact_bad(raw_seg: np.ndarray | None, seg: np.ndarray, recent: RecentPuls
             at_edge = np.mean((r >= hi - 1e-9) | (r <= lo + 1e-9))
             if at_edge >= cfg.clip_frac:
                 return True
-    if recent is not None and len(recent.amplitudes) >= 6 and len(seg):
-        usual = float(np.median(recent.amplitudes))
-        if usual > 0 and float(np.std(seg)) < cfg.low_amplitude_frac * usual:
+    if usual is not None and usual > 0 and len(seg):
+        if float(np.std(seg)) < cfg.low_amplitude_frac * usual:
             return True
     return False
 
 
 def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: SignalConfig,
                 cfg: PulseQualityConfig, recent: RecentPulses | None = None,
-                raw: np.ndarray | None = None) -> list[QualityRecord]:
+                raw: np.ndarray | None = None, t_end: float | None = None) -> list[QualityRecord]:
     """One quality record for every 10 s part of the window. x is the band-passed PPG, raw the
-    unfiltered PPG (for the clipping check)."""
+    unfiltered PPG (for the clipping check), t_end the window's clock time (so each part is
+    learned once; without it every call's parts count as new)."""
+    if cfg.cold_start_moving not in ("poor", "fair"):
+        raise ValueError(f"unknown pulse_quality.cold_start_moving: {cfg.cold_start_moving}")
+    if cfg.usual_size_from not in ("good", "passing"):
+        raise ValueError(f"unknown pulse_quality.usual_size_from: {cfg.usual_size_from}")
     fs = sig.ppg_fs
     part = sig.grade_window_s
     n_parts = max(1, int(round(len(x) / fs / part)))
@@ -215,10 +252,13 @@ def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: S
     if own:
         tmpl = two_pass_template(rows, cfg)  # no history yet: the window's own two-pass template
     like = _corr(rows, tmpl) if (tmpl is not None and len(rows)) else np.array([])
+    t0 = None if t_end is None else t_end - len(x) / fs
+    usual = recent.usual_size(t_end) if recent is not None else None
     out: list[QualityRecord] = []
-    learn = []
+    learn, learn_t = [], []
     for i in range(n_parts):
         lo, hi = i * part, (i + 1) * part
+        t_part = None if t0 is None else round(t0 + lo, 3)
         a, b = int(lo * fs), min(len(x), int(hi * fs))
         seg = x[a:b]
         in_part = (peaks >= a) & (peaks < b)
@@ -248,7 +288,7 @@ def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: S
         raw_seg = None if raw is None else raw[a:b]
         if int(np.sum(in_part)) < cfg.min_beats_per_part:
             grade, why = POOR, "too_few_beats"
-        elif cfg.contact_check and _contact_bad(raw_seg, seg, recent, cfg):
+        elif cfg.contact_check and _contact_bad(raw_seg, seg, usual, cfg):
             grade, why = POOR, "contact"
         elif locked:
             grade, why = POOR, "rhythm_lock"
@@ -256,6 +296,9 @@ def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: S
             grade, why = POOR, "agreement"
         elif lk is None or lk < cfg.poor_below:
             grade, why = POOR, "likeness"
+        elif cold and cfg.cold_start_cap and cfg.cold_start_moving == "poor" and mot != MotionClass.STILL.value:
+            # 17.3 item 2: no template yet, so a moving part that passed every other check is poor
+            grade, why = POOR, "cold_start_moving"
         else:
             grade, why = (GOOD if lk >= cfg.good_at else FAIR), "likeness"
             if grade == GOOD and abs(bhr - shr) > cfg.good_agree_bpm:
@@ -266,11 +309,13 @@ def grade_parts(x: np.ndarray, peaks: np.ndarray, acc: np.ndarray | None, sig: S
                 grade, why = FAIR, "cold_start"  # 17.1 item 1: no good before a learned template
         out.append(QualityRecord(lo, hi, grade, agree, mot, why, lk, bhr, shr, f_acc, cold))
         if recent is not None and grade != POOR and mot == MotionClass.STILL.value and np.any(k_in):
-            learn.append(rows[k_in])
-            if len(seg):
-                recent.amplitudes.append(float(np.std(seg)))
+            if not recent.seen(t_part):
+                learn.append(rows[k_in])
+                learn_t.append(t_part)
+            if len(seg) and (cfg.usual_size_from == "passing" or grade == GOOD):
+                recent.add_size(t_part, float(np.std(seg)))
     if recent is not None and learn:
-        recent.learn(np.vstack(learn))
+        recent.learn(np.vstack(learn), n_parts=len(learn), times=learn_t)
     return out
 
 

@@ -119,12 +119,24 @@ def test_r7_counts_trusted_minutes_off_the_ecg():
     assert out["trusted_minutes"] == 6 and out["off_minutes"] == 1
 
 
-def test_countdown_check_catches_movement_without_a_cancel():
-    ok = [row(0, commands=["start_countdown"]), row(5, motion="light"), ]
-    ok[1]["commands"] = ["stop_countdown"]
-    bad = [row(0, commands=["start_countdown"]), row(5, motion="light")]
-    assert round1.countdown_respects_movement(ok)["pass"]
-    assert not round1.countdown_respects_movement(bad)["pass"]
+def test_countdown_check_follows_the_day_7_response_rule():
+    # Team 1 and Team 2 (Jan 2): a twist or steady walking cancels; other movement never does
+    start = lambda: row(0, commands=["start_countdown"])
+    twist_ok = [start(), row(5, motion="light", twist=True, commands=["stop_countdown"])]
+    walk_ok = [start(), row(5, motion="walking", walking=True, commands=["stop_countdown"])]
+    moved_only = [start(), row(5, motion="light"), row(10, motion="light")]
+    assert round1.countdown_respects_movement(twist_ok)["pass"]
+    assert round1.countdown_respects_movement(walk_ok)["pass"]
+    m = round1.countdown_respects_movement(moved_only)
+    assert m["pass"] and m["moved_not_a_response"] == 2
+    missed = [start(), row(5, motion="light", twist=True)]
+    assert round1.countdown_respects_movement(missed)["response_without_cancel"] == 1
+    wrongly = [start(), row(5, motion="light", commands=["stop_countdown"])]
+    c = round1.countdown_respects_movement(wrongly)
+    assert not c["pass"] and c["cancel_without_response"] == 1
+    # walking during a hard sign is not a response (replay rows carry the safety flags)
+    hard = [start(), row(5, motion="walking", walking=True, flags=["sustained_hr"])]
+    assert round1.countdown_respects_movement(hard)["pass"]
 
 
 def test_freeze_then_test_once(tmp_path):
@@ -167,16 +179,33 @@ def test_stress_predict_loader_reads_tasks_and_fills_a_still_wrist(tmp_path):
     t0 = 1_600_000_000.0
     bvp = np.sin(np.arange(64 * 900) / 64 * 2 * np.pi * 1.2)
     (person / "BVP.csv").write_text(f"{t0}\n64.0\n" + "\n".join(f"{v:.4f}" for v in bvp))
-    (person / "tags_S01.csv").write_text(f"{t0 + 300}\n{t0 + 480}\n{t0 + 600}\n{t0 + 700}\n")
+    (person / "tags_S01.csv").write_text("\n".join(str(t0 + x) for x in (100, 250, 300, 480, 600, 700)) + "\n")
     from closed_loop.harness import datasets  # noqa: F401  (registers the loader)
     recs = loaders.LOADERS["stress_predict"](tmp_path)
     assert len(recs) == 1
     r = recs[0]
     assert r.dataset == "Stress-Predict" and r.subject == "S01"
-    tasks = [(a, b) for a, b, c in r.segments if c == "stress_task"]
-    assert tasks == [(300.0, 480.0), (600.0, 700.0)]
+    # Team 2 17.3: six presses, three named tasks; hyperventilation gets its own group
+    tasks = [(a, b, c) for a, b, c in r.segments if c != "rest"]
+    assert tasks == [(100.0, 250.0, "stroop"), (300.0, 480.0, "interview"), (600.0, 700.0, "hyperventilation")]
     assert any("still wrist" in n for n in r.notes)
-    assert r.condition_at(100.0) == "rest"
+    assert r.condition_at(50.0) == "rest" and r.condition_at(280.0) == "rest"
+    g = round1.DEFAULT_LABEL_GROUPS
+    assert [round1.group_of("Stress-Predict", c, g) for _, _, c in tasks] == ["lab_stress", "lab_stress", "hyperventilation"]
+    assert [(a, b) for a, b in round1.tasks(r, g)] == [(100.0, 250.0), (300.0, 480.0)]
+
+
+def test_stress_predict_without_six_presses_pairs_nothing(tmp_path):
+    # a missed press would shift every task after it, so no task is labelled (Team 2 17.3)
+    person = tmp_path / "Stress-Predict" / "S02"
+    person.mkdir(parents=True)
+    t0 = 1_600_000_000.0
+    bvp = np.sin(np.arange(64 * 900) / 64 * 2 * np.pi * 1.2)
+    (person / "BVP.csv").write_text(f"{t0}\n64.0\n" + "\n".join(f"{v:.4f}" for v in bvp))
+    (person / "tags_S02.csv").write_text("\n".join(str(t0 + x) for x in (100, 250, 300, 480, 600)) + "\n")
+    from closed_loop.harness import datasets  # noqa: F401
+    r = loaders.LOADERS["stress_predict"](tmp_path)[0]
+    assert r.segments == [] and any("found 5" in n for n in r.notes)
 
 
 def test_round1_tune_runs_end_to_end_on_a_small_grid(tmp_path):
@@ -298,3 +327,149 @@ def test_both_presets_run_as_two_separate_runs_side_by_side(tmp_path):
     assert "R1 (daily run only)" in md and "judged on the daily run" in md and "judged on the weekly run" in md
     assert "no recommendation" in md and md.count("not run") >= 2
     assert rr.PRESET_RUNS == {"one_a_day": "R1", "one_a_week": "R2"}
+
+
+# ---------------------------------------------------------------- day 7: Team 3 section 16 (N2 to N7) and 16.4
+def _judge_row(ds, subj, counted=0, hv=(0, 0), hours=1.0, coverage=None):
+    o = {g: 0 for g in round1.GROUPS}
+    o_on = dict(o, calm_rest=counted, hyperventilation=hv[1])
+    return {"dataset": ds, "subject": subj, "open_off": dict(o, calm_rest=counted, hyperventilation=hv[0]), "open_on": o_on,
+            "lunch_off": {}, "lunch_on": {}, "waking_open_on": counted, "held_on": 0, "hours": hours,
+            "counted_on": counted, "r3_judged": {"tasks": 0, "caught_off": 0, "caught_on": 0},
+            "r3_all": {"tasks": 0, "caught_off": 0, "caught_on": 0}, "safety_identical": True,
+            "countdown": {"moved_without_cancel": 0}, "r7": {"trusted_minutes": 100, "off_minutes": 1},
+            "coverage": coverage or {}}
+
+
+def test_r1_is_judged_on_the_lab_people_and_any_counted_opening_fails():
+    ok = round1.judge([_judge_row("WESAD", "S2"), _judge_row("PPG-DaLiA", "S3"),
+                       _judge_row("BIG-IDEAS", "001", counted=4)], LIM, veto=False)
+    # the long-wear person is left out of the lab R1 (it has its own rate per 16 waking hours)
+    assert ok["R1_lab"]["people"] == 2 and ok["R1_lab"]["pass"] is True
+    bad = round1.judge([_judge_row("WESAD", "S2"), _judge_row("PPG-DaLiA", "S3", counted=1)], LIM, veto=False)
+    assert bad["R1_lab"]["pass"] is False and bad["R1_lab"]["people_with_any"] == 1
+    assert bad["R1_lab"]["per_person"]["PPG-DaLiA/S3"] == 1
+
+
+def test_poisson_interval_per_16_waking_hours():
+    lo, hi = round1.poisson_interval(0, 16.0, 16.0)
+    assert lo == 0.0 and 3.6 < hi < 3.7            # zero in 16 h: the upper bound is about 3.7 per 16 h
+    lo, hi = round1.poisson_interval(10, 160.0, 16.0)
+    assert lo < 1.0 < hi
+
+
+def test_long_wear_r1_fails_only_above_one_per_16_waking_hours():
+    from closed_loop.harness.shape_round import ShapeRun
+    run = ShapeRun(Config(), {"one_a_day": {}}, None)
+    a = run.acc["one_a_day"]
+    a["waking_hours"] = 160.0
+    a["open"]["on"]["outside"] = 10            # exactly 1 per 16 h: passes
+    r1 = run.results()[0]["R1"]
+    assert r1["per_16_waking_hours"] == 1.0 and r1["pass"] is True and r1["interval_95"][0] < 1.0
+    a["open"]["on"]["outside"] = 12
+    assert run.results()[0]["R1"]["pass"] is False
+
+
+def test_fallback_group_a_uses_the_usual_rule_not_the_most_kept():
+    # Team 3 16.2 N3: the old rule picked the setting that kept most stress openings, so always the loosest
+    def c(ov, kept, removed, held):
+        return {"overrides": ov, "judge": {"R3": {"pass": True, "kept_share": kept}, "R6": {"pass": True},
+                                           "R4": {"removed": removed}, "held_back": held}}
+    loose, tight, tight2 = c({"x": "loose"}, 1.0, 0.1, 0), c({"x": "tight"}, 0.85, 0.5, 9), c({"x": "tight2"}, 0.82, 0.5, 3)
+    assert round1.choose([loose, tight, tight2])["overrides"] == {"x": "tight2"}
+
+
+def test_fallback_slope_settings_keep_the_defaults_unless_they_fail():
+    d = {"shape.fast_rise_s": 600.0, "shape.slow_extra_bpm": 5.0}
+
+    def c(fast, fp, judged=True):
+        return {"overrides": dict(d, **{"shape.fast_rise_s": fast}), "rise_grid": {"judged": judged, "fast_pass": fp}}
+    assert round1.slope_choice(d, [c(600.0, True), c(900.0, True)])[0] == d
+    # defaults fail: widen to the smallest value that passes
+    ch, why = round1.slope_choice(d, [c(600.0, False), c(900.0, True), c(1200.0, True)])
+    assert ch["shape.fast_rise_s"] == 900.0 and "widened" in why
+    # a tighter value is never taken, even if it passes
+    ch, _ = round1.slope_choice(d, [c(600.0, False), c(300.0, True)])
+    assert ch == d
+    assert round1.slope_choice(d, [c(600.0, None, judged=False)])[0] == d
+
+
+def test_long_wear_people_are_split_with_the_same_seed():
+    recs = [rec("BIG-IDEAS", f"{i:03d}") for i in range(1, 17)] + [rec("ADARP", f"P{i}") for i in range(1, 12)]
+    sp = round1.split_people(recs)
+    assert len(sp["BIG-IDEAS"]["tune"]) == 8 and len(sp["BIG-IDEAS"]["test"]) == 8
+    assert len(sp["ADARP"]["tune"]) == 6 and len(sp["ADARP"]["test"]) == 5
+    assert round1.split_people(recs) == sp
+    assert not set(sp["ADARP"]["tune"]) & set(sp["ADARP"]["test"])
+
+
+def test_rise_grid_amps_follow_the_floor_and_a_weak_slow_mark_fails():
+    from closed_loop.harness.shape_round import R5_GRID, r5_grid
+    people = {f"P{i}": quiet_rows(80) for i in range(10)}
+    g = dict(R5_GRID, per_cell=2, min_per_cell=20)
+    for floor in (12.0, 20.0):
+        res = r5_grid(people, Config(), floor, g)
+        assert res["amps_bpm"] == [floor + 2, floor + 8, floor + 18]
+    # a ramp counts as longer than the rule's window only when it is longer than the gap (N5)
+    res = r5_grid(people, Config(), 12.0, g)
+    assert all(c["longer_than_window"] == (c["ramp_min"] > c["gap_s"] / 60.0) for c in res["cells"])
+    assert res["slow_pass"] is True and res["pass"] is True
+    strict = r5_grid(people, Config(), 12.0, dict(g, slow_mark_min=1.01))   # nothing can reach 101%
+    assert strict["fast_pass"] is True and strict["slow_pass"] is False and strict["pass"] is False
+
+
+def test_step_check_needs_quiet_minutes_only_near_the_held_window():
+    from closed_loop.harness.shape_round import R5B, r5b_step
+    cfg = Config()
+    # 130 awake minutes of ordinary movement, then about an hour of quiet minutes: PR 9 needed 3 h of quiet
+    def person():
+        moving = [row(10.0 * i + 10.0, hr=72.0, motion="light") for i in range(130 * 6)]
+        return moving + quiet_rows(64, t0=130 * 60.0)
+    res = r5b_step({f"P{i}": person() for i in range(3)}, cfg, float(cfg.two_check.gate_min_rise_bpm),
+                   dict(R5B, per_person=5))
+    assert res["people"] == 3 and res["n"] == 15 and res["live"] == 0 and res["pass"] is True
+    assert res["needs_minutes"]["quiet"] == 60
+    # asleep minutes break the stretch
+    sleepy = [row(10.0 * i + 10.0, hr=60.0, asleep=True) for i in range(130 * 6)] + quiet_rows(64, t0=130 * 60.0)
+    assert r5b_step({"P0": sleepy}, cfg, 12.0)["pass"] is None
+
+
+def test_recovery_minutes_after_stress_and_exercise_are_not_calm():
+    g = round1.DEFAULT_LABEL_GROUPS
+    r = rec("WESAD", "S2", segments=[(0.0, 300.0, "stress"), (300.0, 900.0, "meditation")], dur=900.0)
+    spans = round1.recovery_spans(r, g, 300.0)
+    assert spans == [(300.0, 600.0)]
+    assert round1.group_at(r, 450.0, "meditation", g, spans) == "unknown_recovery"   # start of meditation
+    assert round1.group_at(r, 700.0, "meditation", g, spans) == "calm_rest"
+    assert round1.group_at(r, 100.0, "stress", g, spans) == "lab_stress"
+    # an exercise segment straight after another keeps its own group
+    d = rec("PPG-DaLiA", "S1", segments=[(0.0, 300.0, "walking"), (300.0, 600.0, "stairs")])
+    assert round1.group_at(d, 350.0, "stairs", g, round1.recovery_spans(d, g, 300.0)) == "exercise"
+
+
+def test_an_opening_in_recovery_is_listed_not_counted():
+    g = round1.DEFAULT_LABEL_GROUPS
+    r = rec("WESAD", "S2", segments=[(0.0, 300.0, "stress"), (300.0, 900.0, "meditation")], dur=900.0)
+    rows = [row(t, condition="stress" if t < 300 else "meditation") for t in range(0, 900, 10)]
+    for x in rows:
+        x["two_check"] = x["t"] in (400, 800)
+    lim = dict(LIM, merge_openings_s=60.0)          # two separate openings, not merged into one
+    s = round1.score(r, rows, rows, g, lim, judged=False)
+    assert s["open_on"]["unknown_recovery"] == 1 and s["open_on"]["calm_rest"] == 1 and s["counted_on"] == 1
+    j = round1.judge([s], lim, veto=False)
+    assert j["offer_budget"]["listed_not_counted"]["unknown_recovery"] == 1
+
+
+def test_r7_shows_coverage_and_marks_a_low_exercise_coverage_pass():
+    cov = {"exercise": {"minutes": 100, "trusted": 30}, "calm_rest": {"minutes": 50, "trusted": 50}}
+    j = round1.judge([_judge_row("PPG-DaLiA", "S1", coverage=cov)], LIM, veto=False)
+    assert j["R7"]["pass"] is True and j["R7"]["status"] == "pass, low coverage"
+    assert j["R7"]["exercise_coverage"] == 0.3 and j["R7"]["per_person_coverage"]["PPG-DaLiA/S1"]["calm_rest"] == 1.0
+    cov["exercise"]["trusted"] = 80
+    assert round1.judge([_judge_row("PPG-DaLiA", "S1", coverage=cov)], LIM, veto=False)["R7"]["status"] == "pass"
+
+
+def test_hyperventilation_has_its_own_line_off_and_on():
+    j = round1.judge([_judge_row("Stress-Predict", "S01", hv=(3, 2))], LIM, veto=False)
+    assert j["hyperventilation"]["openings_off"] == 3 and j["hyperventilation"]["openings_on"] == 2
+    assert j["R4"]["lookalike_off"] == 0 and j["offer_budget"]["listed_not_counted"]["hyperventilation"] == 2

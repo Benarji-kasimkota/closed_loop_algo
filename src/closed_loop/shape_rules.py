@@ -134,12 +134,26 @@ def _clears_margin(rows, held_t0: float, held_t1: float, resting_hr: float | Non
     return bool(held_all) and all(r.hr is not None and r.hr >= floor for r in held_all)
 
 
+def _running_median(rows, span_s: float) -> list[tuple[float, float]]:
+    """(t, median of the good minutes within span_s centred on t) for each good minute."""
+    half = span_s / 2.0
+    ts = np.array([r.t for r in rows], dtype=float)
+    hs = np.array([r.hr for r in rows], dtype=float)
+    out = []
+    for i, t in enumerate(ts):
+        m = (ts >= t - half) & (ts <= t + half)
+        out.append((float(t), float(np.median(hs[m]))))
+    return out
+
+
 def check_config(cfg: ShapeConfig) -> None:
     """Team 3 14.2: the pre-level gap must be at least the per-person cap, or a slow rise that the
     per-person limit still calls fast would start before the pre-level ends."""
     if cfg.rise_slope and cfg.pre_gap_s < cfg.personal_cap_s:
         raise ValueError(f"shape.pre_gap_s ({cfg.pre_gap_s:g} s) must be at least shape.personal_cap_s "
                          f"({cfg.personal_cap_s:g} s)")
+    if cfg.t20_rule not in ("median", "last_below", "first_above"):
+        raise ValueError(f"unknown shape.t20_rule: {cfg.t20_rule}")
     if cfg.no_pre_level not in ("slow_path", "evening", "allow"):
         raise ValueError(f"unknown shape.no_pre_level: {cfg.no_pre_level}")
 
@@ -181,11 +195,25 @@ def rise_slope(rows, held_t0: float, held_t1: float, resting_hr: float | None, g
                      f"plateau: rise {rise:.1f} bpm over the pre-level (under {cfg.plateau_rise_bpm:g})"
                      + (", clears the gate by the extra margin" if ok else ", evening list"),
                      pre_level, held_level, rise, limit_s=limit)
-    path = [r for r in _between(rows, pre_t1, held_t1) if r.hr is not None]
     lo, hi = pre_level + cfg.low_frac * rise, pre_level + cfg.high_frac * rise
-    t_hi = next((r.t for r in path if r.hr >= hi), None)
+    if cfg.t20_rule == "median":
+        # Team 3 16.2 N1 (Jan 2): one noisy minute poking above 70% made a slow rise read fast.
+        # Read both crossings on a running median; the 20% minute is the last at or below 20%
+        # before the held window starts, searching from the start of the pre-level stretch; the
+        # 70% minute is the first at or above 70% after it.
+        sm = _running_median([r for r in _between(rows, pre_t0, held_t1) if r.hr is not None],
+                             cfg.crossing_median_s)
+        below = [t for t, h in sm if t <= held_t0 and h <= lo]
+        t_lo = below[-1] if below else pre_t0  # above 20% since the pre-level began: the rise began earlier
+        t_hi = next((t for t, h in sm if t > t_lo and h >= hi), None)
+        path = []
+    else:
+        path = [r for r in _between(rows, pre_t1, held_t1) if r.hr is not None]
+        t_hi = next((r.t for r in path if r.hr >= hi), None)
     end = held_t1 if t_hi is None else t_hi
-    if cfg.t20_rule == "last_below":
+    if cfg.t20_rule == "median":
+        pass
+    elif cfg.t20_rule == "last_below":
         # Team 3 M1: the last minute at or below 20% before the 70% minute (or before the end)
         below = [r.t for r in path if r.t < end and r.hr <= lo]
         t_lo = below[-1] if below else pre_t1  # above 20% since the gap: the rise began earlier

@@ -16,13 +16,17 @@ doc section 15.7, agreed with Teams 1 and 2). Two checks are kept apart:
      keep running either way.
   2. Not yet. One screen at a time: at most extra_rounds_max more breathing
      rounds, the contact offer (if the wearer named one), an optional "talk to
-     someone now (call or text 988)" screen, then the 9-1-1 button "for a
+     someone now (call or text 988)" screen (US and Canada only), then the 9-1-1 button "for a
      medical emergency", which stays. Nothing is called automatically.
   3. Responsiveness check. No answer to the settling check is not a "not yet":
-     "Tap anywhere, or turn your wrist, to let me know you're there." After
-     responsive_timeout_s one stronger try with sound, then no answer. Any tap
-     or purposeful movement is a response and leads to the not-yet screens,
-     during the countdown too (Team 3 R6).
+     "Tap the screen, or turn your wrist back and forth, to let me know you're
+     there." After responsive_timeout_s one stronger try with sound ("Tap the
+     screen now"), then no answer. Only a counted response leads to the not-yet
+     screens, during the countdown too (Team 2 17.3, Team 1 day 7): a touch on
+     the screen or button, a double wrist twist after the device asked, or 30 s
+     of steady walking once no hard sign holds. Other movement (limb jerks
+     happen while fainted, Lempert 1994) never counts and never restarts the
+     stillness clock.
   4. No answer.
        * A hard sign and about a minute with no movement: the countdown.
        * No hard sign, heart rate still raised: the chosen contact is told
@@ -34,12 +38,17 @@ doc section 15.7, agreed with Teams 1 and 2). Two checks are kept apart:
   5. Hard signs (placeholders for a cardiologist): heart rate at or above
      hard_sign_hr_bpm at rest; under low_hr_bpm and more than
      low_hr_below_rest_bpm under the person's own resting median for the time
-     of day, both estimates agreeing, held low_hr_hold_s, awake; a pulse lost
+     of day, both estimates agreeing, held low_hr_hold_s; a pulse lost
      while on the wrist and still, with a good signal just before the loss; a
-     fall of more than sudden_fall_bpm within sudden_fall_window_s (a faint can
-     look like easing).
+     fall of at least sudden_fall_bpm within sudden_fall_window_s that ends at
+     least sudden_fall_below_rest_bpm under resting, with both estimates agreeing
+     for sudden_fall_agree_s, while awake (Team 3 16.3: a faint can look like
+     easing, and ordinary recovery must not count). Hard signs are checked while asleep too, and the wearer counts as
+     asleep only after asleep_min_s of sleep-like stillness (a faint can look
+     like sleep, Team 1 day 7); a hard sign while asleep brings the louder check.
   6. Countdown. "You haven't answered. Calling for help in {seconds} seconds.
-     Tap anywhere to cancel." One touch cancels and goes to the not-yet screens.
+     Tap the screen to cancel." A counted response cancels and goes to the
+     not-yet screens.
   7. Countdown ends.
        * auto_call off (default): message the contact with location, heart rate
          with its grade and "did not answer two prompts", and show a large call
@@ -98,6 +107,9 @@ class EscalationState:
     screen: str | None = None  # the screen on show
     extra_rounds: int = 0
     asleep_since: float | None = None
+    rest_hr: float | None = None
+    fall_low_since: float | None = None  # rate agreed and at least sudden_fall_below_rest_bpm under resting
+    last_twist_t: float = float("-inf")
     low_since: float | None = None
     lost_since: float | None = None
     last_good_t: float | None = None
@@ -156,14 +168,15 @@ class Escalation:
         self._log(now, "prompt", kind="responsive", n=st.prompts_sent)
         return Action(Command.PHONE_CHECK_IN, {
             "message_id": "responsive_check_again" if stronger else "responsive_check",
-            "options": ["any_tap"], "input": "any_tap_or_wrist_turn",
+            "options": ["screen_tap"], "input": "screen_tap_or_double_twist",
+            "animation": None if stronger else "double_twist",
             "haptic": "strong" if stronger else "slow", "sound": stronger, "escalation": True})
 
     # ---- tracking and hard signs ---------------------------------------------
     def _track(self, now: float, f: Features, hr_baseline: float | None) -> None:
         st, c = self.state, self.cfg
-        if f.motion != MotionClass.STILL:
-            st.last_moved_t = now
+        if f.motion != MotionClass.STILL and self.cfg.movement_counts_as_response:
+            st.last_moved_t = now  # PR 9 rule; with Team 2's 17.3 rule only a counted response moves it
         r = self._rate(f)
         if r is not None and f.signal_grade != "poor":
             st.hr_hist.append((now, r))
@@ -175,22 +188,44 @@ class Escalation:
                 st.lost_since = now
         else:
             st.lost_since = None
-        low = (r is not None and not f.asleep and hr_baseline is not None and r < c.low_hr_bpm
+        asleep_off = bool(f.asleep) and not c.hard_signs_while_asleep
+        low = (r is not None and not asleep_off and hr_baseline is not None and r < c.low_hr_bpm
                and r < hr_baseline - c.low_hr_below_rest_bpm and f.minute_agrees is True)
         st.low_since = (now if st.low_since is None else st.low_since) if low else None
         sleepy = bool(f.asleep) and f.motion == MotionClass.STILL
         st.asleep_since = (now if st.asleep_since is None else st.asleep_since) if sleepy else None
+        if hr_baseline is not None:
+            st.rest_hr = hr_baseline
+        below = c.sudden_fall_below_rest_bpm
+        ended_low = (r is not None and below is not None and hr_baseline is not None
+                     and f.minute_agrees is True and r <= hr_baseline - below)
+        st.fall_low_since = (now if st.fall_low_since is None else st.fall_low_since) if ended_low else None
+
+    def asleep(self, now: float) -> bool:
+        """Asleep only after asleep_min_s of sleep-like stillness (Team 1 day 7: a faint can look like sleep)."""
+        st = self.state
+        return st.asleep_since is not None and now - st.asleep_since >= self.cfg.asleep_min_s
 
     def sudden_fall(self, now: float) -> bool:
-        """Heart rate fell more than sudden_fall_bpm within sudden_fall_window_s (Team 3 15.7)."""
-        pts = [(t, h) for t, h in self.state.hr_hist if now - self.cfg.sudden_fall_window_s <= t <= now]
+        """The fast-fall hard sign (Team 3 16.3): at least sudden_fall_bpm within sudden_fall_window_s,
+        ending at least sudden_fall_below_rest_bpm under resting, both estimates agreeing for
+        sudden_fall_agree_s, while awake. With sudden_fall_below_rest_bpm None, the fall alone (Jan 1)."""
+        st, c = self.state, self.cfg
+        pts = [(t, h) for t, h in st.hr_hist if now - c.sudden_fall_window_s <= t <= now]
         if len(pts) < 2:
             return False
-        return max(h for _, h in pts) - pts[-1][1] > self.cfg.sudden_fall_bpm
+        if max(h for _, h in pts) - pts[-1][1] < c.sudden_fall_bpm:
+            return False
+        if c.sudden_fall_awake_only and self.asleep(now):
+            return False
+        if c.sudden_fall_below_rest_bpm is None:
+            return True
+        return st.fall_low_since is not None and now - st.fall_low_since >= c.sudden_fall_agree_s
 
-    def hard_sign(self, f: Features, now: float | None = None) -> str | None:
-        """The hard sign seen now ("hr_high", "hr_low", "pulse_lost", "sudden_fall"), or None. At rest only."""
-        if f.motion != MotionClass.STILL:
+    def hard_sign(self, f: Features, now: float | None = None, at_rest_only: bool = True) -> str | None:
+        """The hard sign seen now ("hr_high", "hr_low", "pulse_lost", "sudden_fall"), or None. At rest only,
+        unless at_rest_only is False (the walking response checks the rate itself, Team 2 17.3)."""
+        if at_rest_only and f.motion != MotionClass.STILL:
             return None
         now = f.t_end if now is None else now
         st, c = self.state, self.cfg
@@ -265,7 +300,7 @@ class Escalation:
         if st.stage.value in ("responsive_check", "no_answer", "countdown", "ended"):
             return []
         st.prompts_sent = 0
-        if f is not None and f.asleep and self.cfg.check_in_only_awake:
+        if f is not None and f.asleep and self.asleep(now) and self.cfg.check_in_only_awake:
             self._to(now, Stage.WAIT_AWAKE, "asleep after the session")
             return []
         self._to(now, Stage.CHECK_IN, "session ended, arousal still flagged")
@@ -296,9 +331,15 @@ class Escalation:
 
         It leads to the not-yet screens, and during the countdown it cancels it (Team 1, Team 3 R6).
         """
-        st = self.state
+        st, c = self.state, self.cfg
         if st.stage.value not in RESPONSE_STAGES:
             return []
+        kind = "touch" if how == "tap" else how
+        if kind not in c.response_kinds and not (kind == "movement" and c.movement_counts_as_response):
+            # Team 2 17.3: e.g. an accelerometer tap; it never cancels the countdown
+            self._log(now, "not_a_response", how=how, stage=st.stage.value)
+            return []
+        st.last_moved_t = now
         self._log(now, "responded", how=how, stage=st.stage.value)
         out: list[Action] = []
         if st.stage == Stage.COUNTDOWN:
@@ -314,8 +355,8 @@ class Escalation:
             screens.append("second_session")
         if self.profile.trusted_contact_consented and not st.contact_messaged:
             screens.append("contact")
-        if c.offer_crisis_line:
-            screens.append("crisis_line")
+        if c.offer_crisis_line and self.profile.country in c.crisis_line_countries:
+            screens.append("crisis_line")  # Team 1 day 7 gap 4: 988 is US and Canada only
         screens.append("call_button")
         st.screens = screens
         return self._next_screen(now)
@@ -404,6 +445,12 @@ class Escalation:
         out: list[Action] = []
 
         if st.stage == Stage.WAIT_AWAKE:
+            # Team 1 day 7 gap 1: hard signs stay on while asleep; one wakes them with the louder check
+            sign = self.hard_sign(f, now) if c.hard_signs_while_asleep else None
+            if sign is not None:
+                self._to(now, Stage.RESPONSIVE_CHECK, f"hard sign while asleep: {sign}")
+                st.prompts_sent = max(st.prompts_sent, c.prompts_before_no_answer - 1)
+                return [self._responsive_prompt(now)]
             if not f.asleep:
                 if still_flagged and not self.settled(f, hr_baseline):
                     self._to(now, Stage.CHECK_IN, "awake again, still flagged")
@@ -412,12 +459,23 @@ class Escalation:
                     self.reset(now)
             return out
 
-        # purposeful movement is a response from the responsiveness check on (Team 1, Team 3 R6)
-        if c.movement_counts_as_response and f.motion != MotionClass.STILL and not f.asleep and \
-                st.stage.value in ("responsive_check", "no_answer", "countdown", "ended"):
-            return self.responded(now, f, how="movement")
+        prompted = st.stage.value in ("responsive_check", "no_answer", "countdown", "ended")
+        if prompted:
+            if c.movement_counts_as_response and f.motion != MotionClass.STILL and not f.asleep:
+                return self.responded(now, f, how="movement")  # PR 9 rule, off by default
+            if f.twist_tremor:
+                self._log(now, "tremor_not_a_response")  # Team 2 17.3: logged, never counted
+            # Team 2 17.3: a double wrist twist after the device asked, or steady walking once no hard sign holds
+            if "double_twist" in c.response_kinds and f.twist_end_t is not None and \
+                    st.last_prompt_t is not None and f.twist_end_t >= st.last_prompt_t and \
+                    f.twist_end_t > st.last_twist_t:
+                st.last_twist_t = f.twist_end_t
+                return self.responded(now, f, how="double_twist")
+            if "walking" in c.response_kinds and f.steady_walking and \
+                    self.hard_sign(f, now, at_rest_only=False) is None:
+                return self.responded(now, f, how="walking")
 
-        if st.stage == Stage.CHECK_IN and f.asleep and c.check_in_only_awake:
+        if st.stage == Stage.CHECK_IN and f.asleep and self.asleep(now) and c.check_in_only_awake:
             self._to(now, Stage.WAIT_AWAKE, "fell asleep during the settling check")
             return out
 
@@ -442,7 +500,7 @@ class Escalation:
                 self._log(now, "countdown_start", hr=self._rate(f), grade=f.signal_grade, sign=sign)
                 out.append(Action(Command.START_COUNTDOWN, {
                     "message_id": "countdown" if will_tell else "countdown_call_button", "seconds": c.countdown_s,
-                    "loud": True, "cancel": "any_tap", "sign": sign}))
+                    "loud": True, "cancel": "screen_tap", "sign": sign}))
                 return out
             out += self._contact_on_no_answer(now, f, hr_baseline)
             if st.last_recheck_t is not None and now - st.last_recheck_t >= c.recheck_s:

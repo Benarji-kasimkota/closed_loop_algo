@@ -76,6 +76,9 @@ class Features:
     hour_of_day: float = 0.0
     # v0.2
     trembling: bool = False  # 3-8 Hz shake with no arm swing; counted as still for the safety rules
+    twist_end_t: float | None = None  # time a double wrist twist ended in this window (Team 2 17.3)
+    twist_tremor: bool = False  # fast steady wrist turns seen: tremor, logged, never a response
+    steady_walking: bool = False  # steady walking over the last walk_span_s (Team 2 17.3)
     signal_grade: str = "unknown"  # good / fair / poor for the 60 s window (worst usable 10 s part)
     grades: tuple = ()  # one grade per 10 s part (Team 2 Phase B day 2)
     rhythm_locked: bool = False  # pulse estimate sits on the arm-movement rhythm
@@ -86,6 +89,7 @@ class Features:
     # Pan-Tompkins ideas (Teams 1 and 2, Dec 31)
     rr_irregular_frac: float = 0.0  # share of intervals outside 92-116% of the running average
     snr_db: float | None = None  # median signal-to-noise ratio of the 10 s parts
+    snr_parts: tuple = ()  # one per 10 s part, for the ECG comparison of each quality step
     recovered_beats: int = 0  # beats found on the second look, used for heart rate only
     # Team 2's motion-aware pulse quality (sensing doc section 16, Dec 31)
     quality_records: list | None = None  # one dict per 10 s part: grade, agree, motion, set_by, ...
@@ -107,6 +111,8 @@ class UserProfile:
     # Team 3 15.7 (Jan 1): with no answer while heart rate is easing or asleep, tell the contact only if the
     # wearer chose that at setup. Never pre-ticked.
     contact_if_no_answer_calm: bool = False
+    country: str | None = None  # ISO code set at setup; the 988 screen shows only in the US and Canada (Team 1 day 7)
+    twist_practised: bool = False  # optional setup step: the wearer tried the double twist once (Team 1 day 7)
 
 
 class Command(str, Enum):
